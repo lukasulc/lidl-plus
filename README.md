@@ -53,15 +53,15 @@ uses browser device checks and reCAPTCHA. Complete any challenge in the opened w
 lidl-plus --language de --country AT auth
 ```
 
-The refresh token is printed and saved with owner-only permissions to:
+The refresh token is saved with owner-only permissions to:
 
 ```text
 ~/.config/lidl-plus/refresh_token
 ```
 
 Subsequent CLI calls read that file automatically and replace it when Lidl rotates the token. Use `--token-file` to
-choose another location, or `--refresh-token` to provide a token directly. `--headless` is available, but Lidl may
-reject headless browser sessions.
+choose another location. To explicitly print the sensitive token, use `auth --show-refresh-token`; avoid doing so in
+shells that record command output. `--headless` is available, but Lidl may reject headless browser sessions.
 
 Python authentication:
 
@@ -75,7 +75,7 @@ lidl.login(
     method="e",
     verify_token_func=lambda: input("Verification code: "),
 )
-print(lidl.refresh_token)
+# Persist lidl.refresh_token securely; do not print or log it.
 ```
 
 Use `method="p"` for a phone-number login. Browser authentication is only required to obtain the initial refresh
@@ -108,8 +108,7 @@ for receipt in lidl.tickets():
     detail = lidl.ticket(receipt["id"])
     print(detail)
 
-# Persist this value after authenticated calls because Lidl rotates refresh tokens.
-print(lidl.refresh_token)
+# Persist lidl.refresh_token securely after authenticated calls because Lidl rotates refresh tokens.
 ```
 
 The receipt detail call tries the v2 endpoint first and falls back to v3 for countries where v2 rejects receipt IDs.
