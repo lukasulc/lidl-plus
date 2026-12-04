@@ -21,6 +21,7 @@ class LidlPlusApi:
     _TICKET_API = "https://tickets.lidlplus.com/api/v2"
     _TICKET_V3_API = "https://tickets.lidlplus.com/api/v3"
     _COUPONS_API = "https://coupons.lidlplus.com/app/api"
+    _WISHLIST_API = "https://stores.lidlplus.com/api/"
     _APP = "com.lidlplus.app"
     _OS = "iOs"
     _TIMEOUT = 10
@@ -227,3 +228,12 @@ class LidlPlusApi:
         """Deactivate a coupon using its coupon ID."""
         url = f"{self._COUPONS_API}/v1/promotions/{coupon_id}/activation"
         return self._request("DELETE", url, headers={"Country": self._country}).text
+
+    def wishlist(self):
+        """Get your wishlist"""
+        id = "330a54f7-be27-40d7-9804-0dfc0f35a704"
+        url = f"https://stampcard.lidlplus.com/api/v2/{self._country}"
+        kwargs = {"headers": self._default_headers(), "timeout": self._TIMEOUT}
+        response = requests.get(url, **kwargs)
+        response.raise_for_status()
+        return response.json()

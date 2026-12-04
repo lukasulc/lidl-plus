@@ -63,6 +63,8 @@ def get_arguments():
     coupon = subparsers.add_parser("coupon", help="list or activate coupons")
     coupon.add_argument("-a", "--all", help="activate every available coupon", action="store_true")
 
+    wishlist = subparsers.add_parser("wishlist", help="show wishlist")
+    wishlist.add_argument("wishlist", help="show wishlist", action="store_true")
     return vars(parser.parse_args())
 
 
@@ -187,6 +189,30 @@ def activate_coupons(args):
     _save_refresh_token(api, args["token_file"])
     print(f"Activated {activated} coupon(s)")
 
+def print_wishlist(args):
+    """print wishlist"""
+    lidl_plus = lidl_plus_login(args)
+    coupons = lidl_plus.coupons()
+    if not args.get("all"):
+        print(json.dumps(coupons, indent=4))
+        return
+
+    activated = 0
+    now = datetime.now(timezone.utc)
+    for section in coupons.get("sections", []):
+        for coupon in section.get("promotions", []):
+            if _available_coupon(coupon, now):
+                api.activate_coupon(coupon["id"])
+                activated += 1
+
+    _save_refresh_token(api, args["token_file"])
+    print(f"Activated {activated} coupon(s)")
+
+def print_wishlist(args):
+    """print wishlist"""
+    lidl_plus = lidl_plus_login(args)
+    print(json.dumps(lidl_plus.wishlist(), indent=4))
+
 
 def main():
     """Run the selected command."""
@@ -197,6 +223,8 @@ def main():
         save_tickets(args)
     elif args["command"] == "coupon":
         activate_coupons(args)
+    elif args.get("wishlist"):
+        print_wishlist(args)
 
 
 def start():
