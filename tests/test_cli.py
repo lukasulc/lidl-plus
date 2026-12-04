@@ -2,11 +2,40 @@
 
 from datetime import datetime, timezone
 
+from lidlplus import __main__ as cli
 from lidlplus.__main__ import _available_coupon, _save_refresh_token
 
 
 class FakeApi:
     refresh_token = "rotated-refresh-token"
+
+
+def test_get_password_masks_input_on_python_314_or_newer(monkeypatch):
+    calls = []
+
+    def fake_getpass(prompt, **kwargs):
+        calls.append((prompt, kwargs))
+        return "password"
+
+    monkeypatch.setattr(cli.sys, "version_info", (3, 14))
+    monkeypatch.setattr(cli, "getpass", fake_getpass)
+
+    assert cli._get_password("Password: ") == "password"
+    assert calls == [("Password: ", {"echo_char": "*"})]
+
+
+def test_get_password_keeps_older_python_compatibility(monkeypatch):
+    calls = []
+
+    def fake_getpass(prompt):
+        calls.append(prompt)
+        return "password"
+
+    monkeypatch.setattr(cli.sys, "version_info", (3, 13))
+    monkeypatch.setattr(cli, "getpass", fake_getpass)
+
+    assert cli._get_password("Password: ") == "password"
+    assert calls == ["Password: "]
 
 
 def test_available_coupon_handles_zulu_dates():
