@@ -147,20 +147,43 @@ def save_tickets(args):
     output_dir = args["output_dir"]
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    details = []
-    for summary in selected:
-        detail = api.ticket(summary["id"])
-        details.append(detail)
+    fetched_ids = []
+    for ticket in selected:
+        receipt_path = output_dir / f"{ticket['id']}.json"
+        if receipt_path.is_file():
+            continue
+
+        detail = api.ticket(ticket["id"])
+        fetched_ids.append(ticket["id"])
+        receipt_path.write_text(
+            json.dumps(detail, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
         receipt_html = detail.get("htmlPrintedReceipt")
         if receipt_html:
-            (output_dir / f"{summary['id']}.html").write_text(receipt_html, encoding="utf-8")
+            (output_dir / f"{ticket['id']}.html").write_text(receipt_html, encoding="utf-8")
 
-    (output_dir / "summary.json").write_text(
-        json.dumps(details, ensure_ascii=False, indent=2),
+    history_path = output_dir / "run-history.json"
+    history = (
+        json.loads(history_path.read_text(encoding="utf-8"))
+        if history_path.exists()
+        else []
+    )
+    history.append(
+        {
+            "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "total_receipts": len(selected),
+            "receipt_ids": [ticket["id"] for ticket in selected],
+            "fetched_receipt_ids": fetched_ids,
+        }
+    )
+    history_path.write_text(
+        json.dumps(history, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+
     _save_refresh_token(api, args["token_file"])
-    print(f"Saved {len(details)} receipt(s) to {output_dir}")
+    print(f"Saved receipts to {output_dir}")
 
 
 def _parse_api_datetime(value):

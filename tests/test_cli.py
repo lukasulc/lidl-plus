@@ -1,5 +1,6 @@
 """Tests for command-line behavior."""
 
+import json
 from datetime import datetime, timezone
 
 from lidlplus import __main__ as cli
@@ -114,3 +115,78 @@ def test_auth_prints_refresh_token_only_when_requested(monkeypatch, capsys, tmp_
     )
 
     assert capsys.readouterr().out == "rotated-refresh-token\n"
+
+
+def test_save_tickets_writes_individual_json_and_skips_existing_receipts(
+    monkeypatch, tmp_path, capsys
+):
+    class ReceiptApi(FakeApi):
+        def __init__(self):
+            self.requested_ticket_ids = []
+
+        def tickets(self):
+            return [{"id": "existing"}, {"id": "new"}]
+
+        def ticket(self, ticket_id):
+            self.requested_ticket_ids.append(ticket_id)
+            return {
+                "id": ticket_id,
+                "htmlPrintedReceipt": f"<p>{ticket_id}</p>",
+            }
+
+    api = ReceiptApi()
+    output_dir = tmp_path / "receipts"
+    output_dir.mkdir()
+    (output_dir / "existing.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(cli, "lidl_plus_login", lambda args: api)
+
+    cli.save_tickets(
+        {
+            "limit": 10,
+            "all": True,
+            "output_dir": output_dir,
+            "token_file": tmp_path / "refresh_token",
+        }
+    )
+
+    assert api.requested_ticket_ids == ["new"]
+    assert (output_dir / "new.json").read_text(encoding="utf-8") == (
+        '{\n  "id": "new",\n  "htmlPrintedReceipt": "<p>new</p>"\n}'
+    )
+    assert (output_dir / "new.html").read_text(encoding="utf-8") == "<p>new</p>"
+    history = json.loads((output_dir / "run-history.json").read_text(encoding="utf-8"))
+    assert len(history) == 1
+    assert history[0]["total_receipts"] == 2
+    assert history[0]["receipt_ids"] == ["existing", "new"]
+    assert history[0]["fetched_receipt_ids"] == ["new"]
+    assert datetime.fromisoformat(history[0]["created_at"]).tzinfo is not None
+    assert capsys.readouterr().out == f"Saved receipts to {output_dir}\n"
+
+
+def test_save_tickets_appends_to_run_history(monkeypatch, tmp_path):
+    class ReceiptApi(FakeApi):
+        def tickets(self):
+            return [{"id": "receipt"}]
+
+        def ticket(self, ticket_id):
+            return {"id": ticket_id}
+
+    output_dir = tmp_path / "receipts"
+    output_dir.mkdir()
+    history_path = output_dir / "run-history.json"
+    history_path.write_text('[{"total_receipts": 1}]', encoding="utf-8")
+    monkeypatch.setattr(cli, "lidl_plus_login", lambda args: ReceiptApi())
+
+    cli.save_tickets(
+        {
+            "limit": 1,
+            "all": False,
+            "output_dir": output_dir,
+            "token_file": tmp_path / "refresh_token",
+        }
+    )
+
+    history = json.loads(history_path.read_text(encoding="utf-8"))
+    assert len(history) == 2
+    assert history[0] == {"total_receipts": 1}
+    assert history[1]["receipt_ids"] == ["receipt"]
