@@ -105,7 +105,9 @@ lidl-plus --language de --country AT receipt --limit 10
 lidl-plus --language de --country AT receipt --all --output-dir receipts
 ```
 
-The command writes receipt details to `summary.json` and saves printable HTML when the API provides it.
+The command saves each receipt's details as `<receipt-id>.json` and printable HTML as
+`<receipt-id>.html` when the API provides it. Existing JSON files are left untouched and are not fetched again.
+Each run is appended to `run-history.json` with its timestamp, receipt IDs, total, and IDs fetched during that run.
 
 Python:
 
