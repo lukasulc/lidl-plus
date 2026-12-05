@@ -55,8 +55,11 @@ def _create_browser(headless):
 
 
 def _performance_urls(browser):
+    get_log = getattr(browser, "get_log", None)
+    if not callable(get_log):
+        return []
     try:
-        entries = browser.get_log("performance")
+        entries = get_log("performance")
     except WebDriverException:
         return []
 
@@ -111,8 +114,9 @@ def _fill_password(wait, password):
 
 
 class _BrowserLogin:  # pylint: disable=too-few-public-methods
-    def __init__(self, login_url, credentials, extract_code, options):
+    def __init__(self, login_url, credentials, extract_code, options, initial_url=None):
         self.login_url = login_url
+        self.initial_url = initial_url
         self.credentials = credentials
         self.extract_code = extract_code
         self.options = options
@@ -217,6 +221,8 @@ class _BrowserLogin:  # pylint: disable=too-few-public-methods
         """Run the login flow and always close the browser."""
         self.browser = _create_browser(self.options.headless)
         try:
+            if self.initial_url:
+                self.browser.get(self.initial_url)
             self.browser.get(self.login_url)
             self._fill_credentials()
             return self._wait_for_code()
@@ -227,10 +233,10 @@ class _BrowserLogin:  # pylint: disable=too-few-public-methods
             self.browser.quit()
 
 
-def get_authorization_code(login_url, credentials, extract_code, options):
+def get_authorization_code(login_url, credentials, extract_code, options, initial_url=None):
     """Complete the current Lidl login flow and return its OAuth code."""
     if credentials.method not in {"e", "p"}:
         raise ValueError('Unknown login method. Use "e" for email or "p" for phone.')
     if options.verify_mode not in {"phone", "email"}:
         raise ValueError('Unknown verification mode. Use "phone" or "email".')
-    return _BrowserLogin(login_url, credentials, extract_code, options).run()
+    return _BrowserLogin(login_url, credentials, extract_code, options, initial_url).run()

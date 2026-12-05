@@ -113,6 +113,28 @@ def test_refresh_response_can_omit_refresh_token():
     assert api.refresh_token == "existing-refresh"
 
 
+def test_poland_auth_token_is_used_without_refreshing():
+    session = FakeSession([FakeResponse({"authToken": "polish-auth-token"})])
+    api = LidlPlusApi("pl", "PL", session=session)
+
+    api._auth({"grant_type": "authorization_code"})
+    headers = api._default_headers()
+
+    assert headers["Authorization"] == "Bearer polish-auth-token"
+    assert api.auth_token == "polish-auth-token"
+    assert api.refresh_token == ""
+    assert api.credential_token == "polish-auth-token"
+    assert len(session.calls) == 1
+
+
+def test_saved_poland_auth_token_is_not_treated_as_refresh_token():
+    session = FakeSession([])
+    api = LidlPlusApi("pl", "PL", "saved-auth-token", session=session)
+
+    assert api._default_headers()["Authorization"] == "Bearer saved-auth-token"
+    assert session.calls == []
+
+
 def test_tickets_follows_pagination_without_extra_request():
     api, session = authenticated_api(
         [
@@ -159,3 +181,25 @@ def test_coupon_calls_use_current_routes_and_country_header():
     assert session.calls[2][1].endswith("/app/api/v1/promotions/coupon-id/activation")
     assert [call[0] for call in session.calls] == ["GET", "POST", "DELETE"]
     assert all(call[2]["headers"]["Country"] == "AT" for call in session.calls)
+
+
+def test_poland_receipt_and_coupon_calls_use_authenticated_web_routes():
+    session = FakeSession(
+        [
+            FakeResponse([{"id": "receipt"}]),
+            FakeResponse({"id": "receipt"}),
+            FakeResponse({"promotions": []}),
+        ]
+    )
+    api = LidlPlusApi("pl", "PL", "polish-auth-token", session=session)
+
+    assert api.tickets() == [{"id": "receipt"}]
+    assert api.ticket("receipt") == {"id": "receipt"}
+    assert api.coupons() == {"promotions": []}
+
+    assert [call[1] for call in session.calls] == [
+        "https://www.lidl.pl/mre/api/v1/tickets",
+        "https://www.lidl.pl/mre/api/v1/tickets/receipt",
+        "https://www.lidl.pl/prm/api/v1/PL/promotions/",
+    ]
+    assert all(call[2]["headers"]["Authorization"] == "Bearer polish-auth-token" for call in session.calls)

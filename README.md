@@ -29,7 +29,7 @@ python -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-Install browser authentication support when you need to obtain a refresh token:
+Install browser authentication support when you need to obtain a token:
 
 ```bash
 .venv/bin/pip install -e ".[auth]"
@@ -47,21 +47,25 @@ For a development checkout:
 ## Authentication
 
 Lidl authentication uses OAuth 2.0 with PKCE. The command opens a visible browser because Lidl's current login page
-uses browser device checks and reCAPTCHA. Complete any challenge in the opened window.
+uses browser device checks and reCAPTCHA. Complete any challenge in the opened window. For Poland, the browser first
+opens `https://www.lidl.pl/mla`; the resulting `authToken` is used directly for Poland's web API and is saved instead
+of a refresh token.
 
 ```bash
 lidl-plus --language de --country AT auth
 ```
 
-The refresh token is saved with owner-only permissions to:
+Refresh tokens are saved with owner-only permissions to:
 
 ```text
 ~/.config/lidl-plus/refresh_token
 ```
 
-Subsequent CLI calls read that file automatically and replace it when Lidl rotates the token. Use `--token-file` to
-choose another location. To explicitly print the sensitive token, use `auth --show-refresh-token`; avoid doing so in
-shells that record command output. `--headless` is available, but Lidl may reject headless browser sessions.
+Poland's `authToken` is stored separately at `~/.config/lidl-plus/pl_auth_token`, so selecting another country
+continues to use its existing refresh-token flow. The Poland token is valid for about seven months. Use `--token-file`
+to override the country-specific default. To explicitly print the sensitive token, use
+`auth --show-refresh-token`; avoid doing so in shells that record command output. `--headless` is available, but Lidl
+may reject headless browser sessions.
 
 Python authentication:
 
@@ -78,8 +82,13 @@ lidl.login(
 # Persist lidl.refresh_token securely; do not print or log it.
 ```
 
-Use `method="p"` for a phone-number login. Browser authentication is only required to obtain the initial refresh
-token.
+For Poland, pass a saved web token as `auth_token`:
+
+```python
+lidl = LidlPlusApi("pl", "PL", auth_token="...")
+```
+
+Use `method="p"` for a phone-number login. Browser authentication is only required to obtain the initial token.
 
 ## Receipts
 
