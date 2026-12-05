@@ -34,7 +34,6 @@ def get_arguments():
         default="phone",
         help="choose two-factor authentication method",
     )
-    parser.add_argument("-r", "--refresh-token", metavar="TOKEN", help="refresh token to authenticate")
     parser.add_argument(
         "--token-file",
         type=Path,
@@ -53,7 +52,12 @@ def get_arguments():
     )
 
     subparsers = parser.add_subparsers(title="commands", metavar="command", dest="command", required=True)
-    subparsers.add_parser("auth", help="authenticate and print the refresh token")
+    auth = subparsers.add_parser("auth", help="authenticate and save a refresh token")
+    auth.add_argument(
+        "--show-refresh-token",
+        action="store_true",
+        help="print the refresh token (sensitive; avoid shell logs)",
+    )
 
     receipt = subparsers.add_parser("receipt", help="save receipts as JSON and HTML")
     receipt.add_argument("-a", "--all", help="fetch all receipts", action="store_true")
@@ -67,10 +71,7 @@ def get_arguments():
 
 
 def _stored_refresh_token(args):
-    token = args.get("refresh_token")
     token_file = args["token_file"].expanduser()
-    if token:
-        return token
     if args["command"] != "auth" and token_file.is_file():
         return token_file.read_text(encoding="utf-8").strip()
     return ""
@@ -117,11 +118,14 @@ def lidl_plus_login(args):
     return api
 
 
-def print_refresh_token(args):
-    """Authenticate, save, and print the refresh token."""
+def authenticate(args):
+    """Authenticate and save the refresh token."""
     api = lidl_plus_login(args)
     _save_refresh_token(api, args["token_file"])
-    print(api.refresh_token)
+    if args["show_refresh_token"]:
+        print(api.refresh_token)
+    else:
+        print("Authentication successful. Refresh token saved.")
 
 
 def save_tickets(args):
@@ -192,7 +196,7 @@ def main():
     """Run the selected command."""
     args = get_arguments()
     if args["command"] == "auth":
-        print_refresh_token(args)
+        authenticate(args)
     elif args["command"] == "receipt":
         save_tickets(args)
     elif args["command"] == "coupon":

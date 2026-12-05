@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 
+from lidlplus import __main__ as cli
 from lidlplus.__main__ import _available_coupon, _save_refresh_token
 
 
@@ -40,3 +41,48 @@ def test_refresh_token_is_saved_with_private_permissions(tmp_path):
 
     assert token_file.read_text(encoding="utf-8") == "rotated-refresh-token\n"
     assert token_file.stat().st_mode & 0o777 == 0o600
+
+
+def test_refresh_token_cli_argument_is_rejected(monkeypatch):
+    monkeypatch.setattr(
+        cli.sys,
+        "argv",
+        ["lidl-plus", "--refresh-token", "secret-token", "receipt"],
+    )
+
+    try:
+        cli.get_arguments()
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("Expected the rejected argument to exit")
+
+
+def test_auth_can_explicitly_request_refresh_token_output(monkeypatch):
+    monkeypatch.setattr(
+        cli.sys, "argv", ["lidl-plus", "auth", "--show-refresh-token"]
+    )
+
+    assert cli.get_arguments()["show_refresh_token"] is True
+
+
+def test_auth_saves_but_does_not_print_refresh_token_by_default(
+    monkeypatch, capsys, tmp_path
+):
+    token_file = tmp_path / "refresh_token"
+    monkeypatch.setattr(cli, "lidl_plus_login", lambda args: FakeApi())
+
+    cli.authenticate({"token_file": token_file, "show_refresh_token": False})
+
+    assert token_file.read_text(encoding="utf-8") == "rotated-refresh-token\n"
+    assert "rotated-refresh-token" not in capsys.readouterr().out
+
+
+def test_auth_prints_refresh_token_only_when_requested(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(cli, "lidl_plus_login", lambda args: FakeApi())
+
+    cli.authenticate(
+        {"token_file": tmp_path / "refresh_token", "show_refresh_token": True}
+    )
+
+    assert capsys.readouterr().out == "rotated-refresh-token\n"
