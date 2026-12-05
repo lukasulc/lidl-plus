@@ -183,7 +183,7 @@ def save_tickets(args):
     )
 
     _save_refresh_token(api, args["token_file"])
-    print(f"Saved receipts to {output_dir}")
+    print(f"Saved {len(fetched_ids)} receipt(s) to {output_dir}")
 
 
 def _parse_api_datetime(value):
