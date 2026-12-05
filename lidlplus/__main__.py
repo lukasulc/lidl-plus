@@ -15,6 +15,7 @@ from lidlplus import LidlPlusApi
 from lidlplus.exceptions import LegalTermsException, LoginError, WebBrowserException
 
 DEFAULT_TOKEN_FILE = Path.home() / ".config" / "lidl-plus" / "refresh_token"
+TOKEN_DIRECTORY = Path.home() / ".config" / "lidl-plus"
 
 
 def _get_password(prompt):
@@ -30,7 +31,7 @@ def get_arguments():
         description="Lidl Plus API",
         formatter_class=lambda prog: argparse.HelpFormatter(prog, max_help_position=28),
     )
-    parser.add_argument("-c", "--country", metavar="CC", help="country (DE, BE, NL, AT, ...)")
+    parser.add_argument("-c", "--country", metavar="CC", help="country (DE, BE, NL, AT, PL, ...)")
     parser.add_argument("-l", "--language", metavar="LANG", help="language (de, en, fr, it, ...)")
     parser.add_argument("-u", "--user", help="Lidl Plus login username")
     parser.add_argument("-p", "--password", metavar="XXX", help="Lidl Plus login password")
@@ -43,8 +44,8 @@ def get_arguments():
     parser.add_argument(
         "--token-file",
         type=Path,
-        default=DEFAULT_TOKEN_FILE,
-        help=f"read and update the refresh token in this file (default: {DEFAULT_TOKEN_FILE})",
+        default=None,
+        help="read and update the authentication token in this file",
     )
     parser.add_argument(
         "--not-accept-legal-terms",
@@ -58,11 +59,11 @@ def get_arguments():
     )
 
     subparsers = parser.add_subparsers(title="commands", metavar="command", dest="command", required=True)
-    auth = subparsers.add_parser("auth", help="authenticate and save a refresh token")
+    auth = subparsers.add_parser("auth", help="authenticate and save a token")
     auth.add_argument(
         "--show-refresh-token",
         action="store_true",
-        help="print the refresh token (sensitive; avoid shell logs)",
+        help="print the authentication token (sensitive; avoid shell logs)",
     )
 
     receipt = subparsers.add_parser("receipt", help="save receipts as JSON and HTML")
@@ -76,15 +77,23 @@ def get_arguments():
     return vars(parser.parse_args())
 
 
-def _stored_refresh_token(args):
-    token_file = args["token_file"].expanduser()
+def _country_token_file(args, country):
+    if args.get("token_file") is not None:
+        return args["token_file"].expanduser()
+    if LidlPlusApi.uses_refresh_token_for(country):
+        return DEFAULT_TOKEN_FILE
+    return TOKEN_DIRECTORY / f"{country.lower()}_auth_token"
+
+
+def _stored_refresh_token(args, country=None):
+    token_file = _country_token_file(args, country or args.get("country") or "")
     if args["command"] != "auth" and token_file.is_file():
         return token_file.read_text(encoding="utf-8").strip()
     return ""
 
 
 def _save_refresh_token(api, token_file):
-    token = api.refresh_token
+    token = api.credential_token
     if not token:
         return
     path = token_file.expanduser()
@@ -98,10 +107,10 @@ def _save_refresh_token(api, token_file):
 def lidl_plus_login(args):
     """Return an authenticated client."""
     language = args.get("language") or input("Enter your language (de, en, ...): ")
-    country = args.get("country") or input("Enter your country (DE, AT, ...): ")
-    refresh_token = _stored_refresh_token(args)
-    if refresh_token:
-        return LidlPlusApi(language, country, refresh_token)
+    country = args.get("country") or input("Enter your country (DE, AT, PL, ...): ")
+    saved_token = _stored_refresh_token(args, country)
+    if saved_token:
+        return LidlPlusApi(language, country, saved_token)
 
     login_method = input("Login with email or phone number? ([e]mail / [p]hone): ").lower()
     if login_method not in {"e", "p"}:
@@ -127,13 +136,13 @@ def lidl_plus_login(args):
 
 
 def authenticate(args):
-    """Authenticate and save the refresh token."""
+    """Authenticate and save the country-specific token."""
     api = lidl_plus_login(args)
-    _save_refresh_token(api, args["token_file"])
+    _save_refresh_token(api, _country_token_file(args, api.country))
     if args["show_refresh_token"]:
-        print(api.refresh_token)
+        print(api.credential_token)
     else:
-        print("Authentication successful. Refresh token saved.")
+        print("Authentication successful. Token saved.")
 
 
 def save_tickets(args):
@@ -182,7 +191,7 @@ def save_tickets(args):
         encoding="utf-8",
     )
 
-    _save_refresh_token(api, args["token_file"])
+    _save_refresh_token(api, _country_token_file(args, api.country))
     print(f"Saved {len(fetched_ids)} receipt(s) to {output_dir}")
 
 
@@ -208,7 +217,7 @@ def activate_coupons(args):
     coupons = api.coupons()
     if not args["all"]:
         print(json.dumps(coupons, ensure_ascii=False, indent=2))
-        _save_refresh_token(api, args["token_file"])
+        _save_refresh_token(api, _country_token_file(args, api.country))
         return
 
     activated = 0
@@ -219,7 +228,7 @@ def activate_coupons(args):
                 api.activate_coupon(coupon["id"])
                 activated += 1
 
-    _save_refresh_token(api, args["token_file"])
+    _save_refresh_token(api, _country_token_file(args, api.country))
     print(f"Activated {activated} coupon(s)")
 
 

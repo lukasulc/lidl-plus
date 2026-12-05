@@ -4,7 +4,14 @@ import json
 
 from selenium.webdriver.common.by import By
 
-from lidlplus.browser_auth import _fill_password, _performance_urls, _submit_form
+from lidlplus.browser_auth import (
+    BrowserLoginOptions,
+    LoginCredentials,
+    _BrowserLogin,
+    _fill_password,
+    _performance_urls,
+    _submit_form,
+)
 
 
 class FakeBrowser:
@@ -81,6 +88,13 @@ def test_performance_urls_include_redirect_location():
     ]
 
 
+def test_performance_urls_support_browsers_without_log_api():
+    class FirefoxLikeBrowser:
+        pass
+
+    assert _performance_urls(FirefoxLikeBrowser()) == []
+
+
 def test_submit_form_finds_button_from_input_ancestor():
     button = FakeButton()
 
@@ -105,3 +119,33 @@ def test_fill_password_uses_current_primary_button(monkeypatch):
     assert wait.locators == [password_locator, submit_locator]
     assert password_input.value == "password"
     assert button.clicked
+
+
+def test_browser_login_visits_initial_url_before_login_url(monkeypatch):
+    class Browser:
+        def __init__(self):
+            self.visited = []
+
+        def get(self, url):
+            self.visited.append(url)
+
+        def quit(self):
+            pass
+
+    browser = Browser()
+    monkeypatch.setattr("lidlplus.browser_auth._create_browser", lambda headless: browser)
+    monkeypatch.setattr(_BrowserLogin, "_fill_credentials", lambda self: None)
+    monkeypatch.setattr(_BrowserLogin, "_wait_for_code", lambda self: "authorization-code")
+    login = _BrowserLogin(
+        "https://accounts.lidl.com/authorize",
+        LoginCredentials("user@example.com", "password", "e"),
+        lambda url: None,
+        BrowserLoginOptions(),
+        initial_url="https://www.lidl.pl/mla",
+    )
+
+    assert login.run() == "authorization-code"
+    assert browser.visited == [
+        "https://www.lidl.pl/mla",
+        "https://accounts.lidl.com/authorize",
+    ]

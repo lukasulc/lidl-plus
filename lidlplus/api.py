@@ -3,12 +3,23 @@
 import base64
 import hashlib
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 
 from lidlplus.exceptions import MissingLogin
+
+
+@dataclass(frozen=True)
+class _CountryConfig:
+    ticket_api: str | None = None
+    coupon_list_url: str | None = None
+    coupon_activation_base: str | None = None
+    login_url: str | None = None
+    token_response_field: str = "access_token"
+    uses_refresh_token: bool = True
 
 
 class LidlPlusApi:
@@ -26,17 +37,42 @@ class LidlPlusApi:
     _TIMEOUT = 10
     _TOKEN_LEEWAY = timedelta(seconds=30)
     _APP_VERSION = "17.9.3"
+    _COUNTRY_CONFIGS = {
+        "PL": _CountryConfig(
+            ticket_api="https://www.lidl.pl/mre/api/v1/tickets",
+            coupon_list_url="https://www.lidl.pl/prm/api/v1/PL/promotions/",
+            coupon_activation_base="https://www.lidl.pl/prm/api/v1/PL/promotions/",
+            login_url="https://www.lidl.pl/mla",
+            token_response_field="authToken",
+            uses_refresh_token=False,
+        )
+    }
 
-    def __init__(self, language, country, refresh_token="", app_version=None, session=None):
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def __init__(self, language, country, refresh_token="", app_version=None, session=None, auth_token=""):
         self._login_url = ""
         self._code_verifier = ""
-        self._refresh_token = refresh_token
-        self._expires = None
-        self._token = ""
         self._country = country.upper()
+        self._country_config = self._COUNTRY_CONFIGS.get(self._country, _CountryConfig())
+        self._refresh_token = refresh_token if self._country_config.uses_refresh_token else ""
+        self._expires = None
+        self._token = auth_token or (refresh_token if not self._country_config.uses_refresh_token else "")
         self._language = language.lower()
         self._app_version = app_version or self._APP_VERSION
         self._session = session or requests.Session()
+
+    # pylint: enable=too-many-arguments,too-many-positional-arguments
+
+    @property
+    def country(self):
+        """Return the configured country code."""
+        return self._country
+
+    @classmethod
+    def uses_refresh_token_for(cls, country):
+        """Return whether a country's login uses refresh-token renewal."""
+        config = cls._COUNTRY_CONFIGS.get(country.upper(), _CountryConfig())
+        return config.uses_refresh_token
 
     @property
     def refresh_token(self):
@@ -47,6 +83,16 @@ class LidlPlusApi:
     def token(self):
         """Return the current access token."""
         return self._token
+
+    @property
+    def auth_token(self):
+        """Return the long-lived web token for countries that use one."""
+        return self._token if not self._country_config.uses_refresh_token else ""
+
+    @property
+    def credential_token(self):
+        """Return the token that should be persisted for this country."""
+        return self.auth_token or self._refresh_token
 
     def _register_oauth_client(self):
         if self._login_url:
@@ -79,9 +125,15 @@ class LidlPlusApi:
         )
         response.raise_for_status()
         tokens = response.json()
-        self._expires = datetime.now(timezone.utc) + timedelta(seconds=tokens["expires_in"])
-        self._token = tokens["access_token"]
-        self._refresh_token = tokens.get("refresh_token", self._refresh_token)
+        if "expires_in" in tokens:
+            self._expires = datetime.now(timezone.utc) + timedelta(seconds=tokens["expires_in"])
+        elif self._country_config.uses_refresh_token:
+            raise KeyError("expires_in")
+        else:
+            self._expires = None
+        self._token = tokens[self._country_config.token_response_field]
+        if self._country_config.uses_refresh_token:
+            self._refresh_token = tokens.get("refresh_token", self._refresh_token)
         return tokens
 
     def _renew_token(self):
@@ -146,6 +198,7 @@ class LidlPlusApi:
                 verify_mode=kwargs.get("verify_mode", "phone"),
                 verify_token_func=kwargs.get("verify_token_func"),
             ),
+            initial_url=self._country_config.login_url,
         )
         return self._authorization_code(code)
 
@@ -177,18 +230,27 @@ class LidlPlusApi:
         response.raise_for_status()
         return response
 
+    def _build_request_params(self, page_number, only_favorite):
+        pageNumberStr = "pageNumber" if self._country != "PL" else "page"
+        params = {"country": self._country, pageNumberStr: page_number}
+        if only_favorite:
+            params["onlyFavorite"] = only_favorite
+        return params
+
     def tickets(self, only_favorite=False):
         """Return all receipt summaries, following the API pagination."""
-        url = f"{self._TICKET_API}/{self._country}/tickets"
+        url = self._country_config.ticket_api or f"{self._TICKET_API}/{self._country}/tickets"
         tickets = []
         page_number = 1
         while True:
             page = self._request(
                 "GET",
                 url,
-                params={"pageNumber": page_number, "onlyFavorite": str(only_favorite).lower()},
+                params=self._build_request_params(page_number, only_favorite),
             ).json()
-            page_tickets = page.get("tickets", [])
+            if isinstance(page, list):
+                return page
+            page_tickets = page.get("tickets", page.get("items", []))
             tickets.extend(page_tickets)
             if not page_tickets or len(tickets) >= page.get("totalCount", len(tickets)):
                 break
@@ -197,10 +259,16 @@ class LidlPlusApi:
 
     def ticket(self, ticket_id):
         """Return full data for one receipt."""
-        url = f"{self._TICKET_API}/{self._country}/tickets/{ticket_id}"
+        url = (
+            f"{self._country_config.ticket_api}/{ticket_id}?country=PL&languageCode=pl-PL"
+            if self._country_config.ticket_api
+            else f"{self._TICKET_API}/{self._country}/tickets/{ticket_id}"
+        )
         try:
             return self._request("GET", url).json()
         except requests.HTTPError:
+            if self._country_config.ticket_api:
+                raise
             fallback = f"{self._TICKET_V3_API}/{self._country}/tickets/{ticket_id}"
             return self._request("GET", fallback).json()
 
@@ -215,15 +283,23 @@ class LidlPlusApi:
 
     def coupons(self):
         """Return the current sectioned coupon list."""
-        url = f"{self._COUPONS_API}/v2/promotionslist"
+        url = self._country_config.coupon_list_url or f"{self._COUPONS_API}/v2/promotionslist"
         return self._request("GET", url, headers={"Country": self._country}).json()
 
     def activate_coupon(self, coupon_id):
         """Activate a coupon using its coupon ID."""
-        url = f"{self._COUPONS_API}/v1/promotions/{coupon_id}/activation"
+        url = (
+            f"{self._country_config.coupon_activation_base}{coupon_id}/activation"
+            if self._country_config.coupon_activation_base
+            else f"{self._COUPONS_API}/v1/promotions/{coupon_id}/activation"
+        )
         return self._request("POST", url, headers={"Country": self._country}).text
 
     def deactivate_coupon(self, coupon_id):
         """Deactivate a coupon using its coupon ID."""
-        url = f"{self._COUPONS_API}/v1/promotions/{coupon_id}/activation"
+        url = (
+            f"{self._country_config.coupon_activation_base}{coupon_id}/activation"
+            if self._country_config.coupon_activation_base
+            else f"{self._COUPONS_API}/v1/promotions/{coupon_id}/activation"
+        )
         return self._request("DELETE", url, headers={"Country": self._country}).text

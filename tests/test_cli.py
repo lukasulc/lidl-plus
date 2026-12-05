@@ -9,6 +9,8 @@ from lidlplus.__main__ import _available_coupon, _save_refresh_token
 
 class FakeApi:
     refresh_token = "rotated-refresh-token"
+    credential_token = "rotated-refresh-token"
+    country = "AT"
 
 
 def test_get_password_masks_input_on_python_314_or_newer(monkeypatch):
@@ -70,6 +72,17 @@ def test_refresh_token_is_saved_with_private_permissions(tmp_path):
 
     assert token_file.read_text(encoding="utf-8") == "rotated-refresh-token\n"
     assert token_file.stat().st_mode & 0o777 == 0o600
+
+
+def test_default_token_file_is_country_specific():
+    assert cli._country_token_file({}, "AT") == cli.DEFAULT_TOKEN_FILE
+    assert cli._country_token_file({}, "PL") == cli.TOKEN_DIRECTORY / "pl_auth_token"
+
+
+def test_explicit_token_file_is_used_for_any_country(tmp_path):
+    token_file = tmp_path / "shared_token"
+
+    assert cli._country_token_file({"token_file": token_file}, "PL") == token_file
 
 
 def test_refresh_token_cli_argument_is_rejected(monkeypatch):
