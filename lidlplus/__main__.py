@@ -17,6 +17,12 @@ from lidlplus.exceptions import LegalTermsException, LoginError, WebBrowserExcep
 DEFAULT_TOKEN_FILE = Path.home() / ".config" / "lidl-plus" / "refresh_token"
 
 
+def _get_password(prompt):
+    if sys.version_info >= (3, 14):
+        return getpass(prompt, echo_char="*")
+    return getpass(prompt)
+
+
 def get_arguments():
     """Return parsed command-line arguments."""
     parser = argparse.ArgumentParser(
@@ -103,7 +109,9 @@ def lidl_plus_login(args):
 
     prompt = "Enter your Lidl Plus email: " if login_method == "e" else "Enter your Lidl Plus phone number: "
     username = args.get("user") or input(prompt)
-    password = args.get("password") or getpass("Enter your Lidl Plus password: ")
+    password = args.get("password") or _get_password(
+        "Enter your Lidl Plus password: "
+    )
     api = LidlPlusApi(language, country)
     verification_prompt = f"Enter the verification code you received via {args['2fa']}: "
     api.login(
