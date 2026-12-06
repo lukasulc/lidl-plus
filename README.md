@@ -46,6 +46,10 @@ For a development checkout:
 
 ## Authentication
 
+Running `lidl-plus` without arguments opens an interactive command menu. Choose `auth`, `receipt`, or `coupon`, then
+enter any optional arguments for that command (for example, `--all --limit 10` for receipts). Missing login details
+such as language and country are still prompted for when needed.
+
 Lidl authentication uses OAuth 2.0 with PKCE. The command opens a visible browser because Lidl's current login page
 uses browser device checks and reCAPTCHA. Complete any challenge in the opened window. For Poland, the browser first
 opens `https://www.lidl.pl/mla`; the resulting `authToken` is used directly for Poland's web API and is saved instead

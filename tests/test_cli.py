@@ -41,6 +41,22 @@ def test_get_password_keeps_older_python_compatibility(monkeypatch):
     assert calls == ["Password: "]
 
 
+def test_no_arguments_prompts_for_a_command_and_its_arguments(monkeypatch, capsys):
+    responses = iter(["2", "--all --limit 5"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(responses))
+    monkeypatch.setattr(cli.sys, "stdin", type("Terminal", (), {"isatty": lambda self: True})())
+
+    args = cli.get_arguments([])
+
+    assert args["command"] == "receipt"
+    assert args["all"] is True
+    assert args["limit"] == 5
+    output = capsys.readouterr().out
+    assert "--limit" in output
+    assert "--output-dir" in output
+    assert "Example: --all --output-dir receipts" in output
+
+
 def test_available_coupon_handles_zulu_dates():
     coupon = {
         "isActivated": False,

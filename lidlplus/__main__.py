@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import shlex
 import sys
 from datetime import datetime, timezone
 from getpass import getpass
@@ -16,6 +17,16 @@ from lidlplus.exceptions import LegalTermsException, LoginError, WebBrowserExcep
 
 DEFAULT_TOKEN_FILE = Path.home() / ".config" / "lidl-plus" / "refresh_token"
 TOKEN_DIRECTORY = Path.home() / ".config" / "lidl-plus"
+COMMANDS = {
+    "auth": "authenticate and save a token",
+    "receipt": "save receipts as JSON and HTML",
+    "coupon": "list or activate coupons",
+}
+COMMAND_EXAMPLES = {
+    "auth": "Example: press Enter to authenticate with the default options.",
+    "receipt": "Example: --all --output-dir receipts",
+    "coupon": "Example: --all (activate every available coupon)",
+}
 
 
 def _get_password(prompt):
@@ -24,8 +35,30 @@ def _get_password(prompt):
     return getpass(prompt)
 
 
-def get_arguments():
+def _select_command():
+    """Prompt for a command when the CLI is started without arguments."""
+    commands = list(COMMANDS)
+    print("Choose a command:")
+    for index, command in enumerate(commands, start=1):
+        print(f"  {index}. {command} - {COMMANDS[command]}")
+
+    while True:
+        try:
+            choice = input("Command (number or name, q to quit): ").strip()
+        except EOFError:
+            raise SystemExit(0) from None
+        if choice.lower() in {"q", "quit"}:
+            raise SystemExit(0)
+        if choice in COMMANDS:
+            return choice
+        if choice.isdecimal() and 1 <= int(choice) <= len(commands):
+            return commands[int(choice) - 1]
+        print("Invalid choice. Select a listed command or enter q to quit.")
+
+
+def get_arguments(argv=None):
     """Return parsed command-line arguments."""
+    argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
         prog="lidl-plus",
         description="Lidl Plus API",
@@ -59,22 +92,36 @@ def get_arguments():
     )
 
     subparsers = parser.add_subparsers(title="commands", metavar="command", dest="command", required=True)
-    auth = subparsers.add_parser("auth", help="authenticate and save a token")
+    auth = subparsers.add_parser("auth", help=COMMANDS["auth"])
     auth.add_argument(
         "--show-refresh-token",
         action="store_true",
         help="print the authentication token (sensitive; avoid shell logs)",
     )
 
-    receipt = subparsers.add_parser("receipt", help="save receipts as JSON and HTML")
+    receipt = subparsers.add_parser("receipt", help=COMMANDS["receipt"])
     receipt.add_argument("-a", "--all", help="fetch all receipts", action="store_true")
     receipt.add_argument("-n", "--limit", type=int, default=1, help="number of recent receipts to fetch")
     receipt.add_argument("-o", "--output-dir", type=Path, default=Path("out"), help="output directory")
 
-    coupon = subparsers.add_parser("coupon", help="list or activate coupons")
+    coupon = subparsers.add_parser("coupon", help=COMMANDS["coupon"])
     coupon.add_argument("-a", "--all", help="activate every available coupon", action="store_true")
 
-    return vars(parser.parse_args())
+    if not argv and sys.stdin.isatty():
+        command = _select_command()
+        print("Available arguments:")
+        subparsers.choices[command].print_help()
+        print(COMMAND_EXAMPLES[command])
+        try:
+            extra_arguments = input(f"Additional arguments for {command} (optional): ")
+        except EOFError:
+            extra_arguments = ""
+        try:
+            argv = [command, *shlex.split(extra_arguments)]
+        except ValueError as error:
+            parser.error(f"invalid additional arguments: {error}")
+
+    return vars(parser.parse_args(argv))
 
 
 def _country_token_file(args, country):
