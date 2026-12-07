@@ -3,8 +3,18 @@
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from lidlplus import __main__ as cli
 from lidlplus.__main__ import _available_coupon, _save_refresh_token
+
+
+@pytest.fixture
+def isolated_account_storage(monkeypatch, tmp_path):
+    directory = tmp_path / "config" / "lidl-plus"
+    monkeypatch.setattr(cli, "TOKEN_DIRECTORY", directory)
+    monkeypatch.setattr(cli, "DEFAULT_TOKEN_FILE", directory / "refresh_token")
+    return directory
 
 
 class FakeApi:
@@ -42,7 +52,7 @@ def test_get_password_keeps_older_python_compatibility(monkeypatch):
 
 
 def test_no_arguments_prompts_for_a_command_and_its_arguments(monkeypatch, capsys):
-    responses = iter(["2", "--all --limit 5"])
+    responses = iter(["3", "--all --limit 5"])
     monkeypatch.setattr("builtins.input", lambda prompt: next(responses))
     monkeypatch.setattr(cli.sys, "stdin", type("Terminal", (), {"isatty": lambda self: True})())
 
@@ -117,37 +127,122 @@ def test_refresh_token_cli_argument_is_rejected(monkeypatch):
 
 
 def test_auth_can_explicitly_request_refresh_token_output(monkeypatch):
-    monkeypatch.setattr(
-        cli.sys, "argv", ["lidl-plus", "auth", "--show-refresh-token"]
-    )
+    monkeypatch.setattr(cli.sys, "argv", ["lidl-plus", "auth", "--show-refresh-token"])
 
     assert cli.get_arguments()["show_refresh_token"] is True
 
 
+def test_account_argument_is_accepted_before_or_after_command(monkeypatch):
+    assert cli.get_arguments(["--account", "alice", "receipt"])["account"] == "alice"
+    assert cli.get_arguments(["receipt", "--account", "alice"])["account"] == "alice"
+    assert cli.get_arguments(["auth", "--account", "alice"])["account"] == "alice"
+
+
+def test_account_tokens_use_separate_files_and_register_the_first_default(isolated_account_storage, capsys):
+    cli._save_account_refresh_token(FakeApi(), {"account": "alice"})
+    cli._save_account_refresh_token(FakeApi(), {"account": "bob"})
+
+    config = json.loads((isolated_account_storage / "accounts.json").read_text(encoding="utf-8"))
+    alice_token = cli._account_token_file({}, "AT", "alice")
+    bob_token = cli._account_token_file({}, "AT", "bob")
+    assert config["default"] == "alice"
+    assert alice_token != bob_token
+    assert alice_token.read_text(encoding="utf-8") == "rotated-refresh-token\n"
+    assert bob_token.read_text(encoding="utf-8") == "rotated-refresh-token\n"
+    assert cli._account_name({"command": "receipt"}) == "alice"
+    assert capsys.readouterr().out == ""
+
+
+def test_selected_account_uses_its_registered_token(isolated_account_storage):
+    cli._save_account_refresh_token(FakeApi(), {"account": "alice"})
+    cli._save_account_refresh_token(FakeApi(), {"account": "bob"})
+    token_file = cli._account_token_file({"account": "bob"}, "AT", "bob")
+    token_file.write_text("bob-token\n", encoding="utf-8")
+
+    assert cli._stored_refresh_token({"command": "receipt", "account": "bob", "country": "AT"}) == "bob-token"
+
+
+def test_legacy_default_token_file_is_preserved(isolated_account_storage):
+    isolated_account_storage.mkdir(parents=True)
+    cli.DEFAULT_TOKEN_FILE.write_text("legacy-token\n", encoding="utf-8")
+
+    assert cli._account_token_file({}, "AT", "default") == cli.DEFAULT_TOKEN_FILE
+    assert cli._stored_refresh_token({"command": "receipt", "country": "AT"}) == "legacy-token"
+
+
+def test_adding_account_preserves_existing_legacy_default(isolated_account_storage):
+    isolated_account_storage.mkdir(parents=True)
+    cli.DEFAULT_TOKEN_FILE.write_text("legacy-token\n", encoding="utf-8")
+
+    cli._save_account_refresh_token(FakeApi(), {"account": "second"})
+
+    config = json.loads((isolated_account_storage / "accounts.json").read_text(encoding="utf-8"))
+    assert config["default"] == "default"
+    assert cli._account_token_file({}, "AT", "default") == cli.DEFAULT_TOKEN_FILE
+
+
 def test_auth_saves_but_does_not_print_refresh_token_by_default(
-    monkeypatch, capsys, tmp_path
+    monkeypatch, capsys, tmp_path, isolated_account_storage
 ):
     token_file = tmp_path / "refresh_token"
     monkeypatch.setattr(cli, "lidl_plus_login", lambda args: FakeApi())
 
-    cli.authenticate({"token_file": token_file, "show_refresh_token": False})
+    cli.authenticate(
+        {
+            "account": "alice",
+            "token_file": token_file,
+            "show_refresh_token": False,
+        }
+    )
 
     assert token_file.read_text(encoding="utf-8") == "rotated-refresh-token\n"
     assert "rotated-refresh-token" not in capsys.readouterr().out
 
 
-def test_auth_prints_refresh_token_only_when_requested(monkeypatch, capsys, tmp_path):
+def test_auth_prompts_for_account_name_and_sets_first_account_as_default(monkeypatch, capsys, isolated_account_storage):
+    monkeypatch.setattr("builtins.input", lambda prompt: "personal")
+    monkeypatch.setattr(cli, "lidl_plus_login", lambda args: FakeApi())
+
+    cli.authenticate({"show_refresh_token": False})
+
+    config = json.loads((isolated_account_storage / "accounts.json").read_text(encoding="utf-8"))
+    assert config["default"] == "personal"
+    assert "personal" in config["accounts"]
+    assert "Authentication successful for account 'personal'." in capsys.readouterr().out
+
+
+def test_auth_prints_refresh_token_only_when_requested(monkeypatch, capsys, tmp_path, isolated_account_storage):
     monkeypatch.setattr(cli, "lidl_plus_login", lambda args: FakeApi())
 
     cli.authenticate(
-        {"token_file": tmp_path / "refresh_token", "show_refresh_token": True}
+        {
+            "account": "alice",
+            "token_file": tmp_path / "refresh_token",
+            "show_refresh_token": True,
+        }
     )
 
     assert capsys.readouterr().out == "rotated-refresh-token\n"
 
 
+def test_set_default_account_updates_registry(isolated_account_storage, capsys):
+    cli._save_account_refresh_token(FakeApi(), {"account": "alice"})
+    cli._save_account_refresh_token(FakeApi(), {"account": "bob"})
+
+    cli.manage_accounts({"account_command": "set-default", "name": "bob"})
+
+    config = json.loads((isolated_account_storage / "accounts.json").read_text(encoding="utf-8"))
+    assert config["default"] == "bob"
+    assert capsys.readouterr().out == "Default account set to 'bob'.\n"
+
+
+def test_set_default_rejects_unknown_account(isolated_account_storage):
+    with pytest.raises(ValueError, match="not registered"):
+        cli.manage_accounts({"account_command": "set-default", "name": "unknown"})
+
+
 def test_save_tickets_writes_individual_json_and_skips_existing_receipts(
-    monkeypatch, tmp_path, capsys
+    monkeypatch, tmp_path, capsys, isolated_account_storage
 ):
     class ReceiptApi(FakeApi):
         def __init__(self):
@@ -175,6 +270,7 @@ def test_save_tickets_writes_individual_json_and_skips_existing_receipts(
             "all": True,
             "output_dir": output_dir,
             "token_file": tmp_path / "refresh_token",
+            "account": "default",
         }
     )
 
@@ -192,7 +288,7 @@ def test_save_tickets_writes_individual_json_and_skips_existing_receipts(
     assert capsys.readouterr().out == f"Saved receipts to {output_dir}\n"
 
 
-def test_save_tickets_appends_to_run_history(monkeypatch, tmp_path):
+def test_save_tickets_appends_to_run_history(monkeypatch, tmp_path, isolated_account_storage):
     class ReceiptApi(FakeApi):
         def tickets(self):
             return [{"id": "receipt"}]
@@ -212,6 +308,7 @@ def test_save_tickets_appends_to_run_history(monkeypatch, tmp_path):
             "all": False,
             "output_dir": output_dir,
             "token_file": tmp_path / "refresh_token",
+            "account": "default",
         }
     )
 

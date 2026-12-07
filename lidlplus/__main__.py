@@ -2,6 +2,7 @@
 """Lidl Plus command-line tool."""
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -19,11 +20,13 @@ DEFAULT_TOKEN_FILE = Path.home() / ".config" / "lidl-plus" / "refresh_token"
 TOKEN_DIRECTORY = Path.home() / ".config" / "lidl-plus"
 COMMANDS = {
     "auth": "authenticate and save a token",
+    "account": "list accounts or set the default account",
     "receipt": "save receipts as JSON and HTML",
     "coupon": "list or activate coupons",
 }
 COMMAND_EXAMPLES = {
-    "auth": "Example: press Enter to authenticate with the default options.",
+    "auth": "Example: enter an account name, then press Enter for default options.",
+    "account": "Example: list or set-default <name>",
     "receipt": "Example: --all --output-dir receipts",
     "coupon": "Example: --all (activate every available coupon)",
 }
@@ -68,6 +71,7 @@ def get_arguments(argv=None):
     parser.add_argument("-l", "--language", metavar="LANG", help="language (de, en, fr, it, ...)")
     parser.add_argument("-u", "--user", help="Lidl Plus login username")
     parser.add_argument("-p", "--password", metavar="XXX", help="Lidl Plus login password")
+    parser.add_argument("--account", help="use this saved account, or name the account during authentication")
     parser.add_argument(
         "--2fa",
         choices=["phone", "email"],
@@ -94,17 +98,36 @@ def get_arguments(argv=None):
     subparsers = parser.add_subparsers(title="commands", metavar="command", dest="command", required=True)
     auth = subparsers.add_parser("auth", help=COMMANDS["auth"])
     auth.add_argument(
+        "--account",
+        default=argparse.SUPPRESS,
+        help="account name to authenticate",
+    )
+    auth.add_argument(
         "--show-refresh-token",
         action="store_true",
         help="print the authentication token (sensitive; avoid shell logs)",
     )
+    auth.add_argument(
+        "--default",
+        dest="make_default",
+        action="store_true",
+        help="make this account the default account",
+    )
+
+    account = subparsers.add_parser("account", help=COMMANDS["account"])
+    account_commands = account.add_subparsers(dest="account_command", required=True)
+    account_commands.add_parser("list", help="list saved accounts")
+    set_default = account_commands.add_parser("set-default", help="choose the default account")
+    set_default.add_argument("name", help="saved account name")
 
     receipt = subparsers.add_parser("receipt", help=COMMANDS["receipt"])
+    receipt.add_argument("--account", default=argparse.SUPPRESS, help="use this saved account")
     receipt.add_argument("-a", "--all", help="fetch all receipts", action="store_true")
     receipt.add_argument("-n", "--limit", type=int, default=1, help="number of recent receipts to fetch")
     receipt.add_argument("-o", "--output-dir", type=Path, default=Path("out"), help="output directory")
 
     coupon = subparsers.add_parser("coupon", help=COMMANDS["coupon"])
+    coupon.add_argument("--account", default=argparse.SUPPRESS, help="use this saved account")
     coupon.add_argument("-a", "--all", help="activate every available coupon", action="store_true")
 
     if not argv and sys.stdin.isatty():
@@ -132,8 +155,114 @@ def _country_token_file(args, country):
     return TOKEN_DIRECTORY / f"{country.lower()}_auth_token"
 
 
+def _account_config_path():
+    return TOKEN_DIRECTORY / "accounts.json"
+
+
+def _has_legacy_default_token():
+    return DEFAULT_TOKEN_FILE.is_file() or any(TOKEN_DIRECTORY.glob("*_auth_token"))
+
+
+def _load_accounts():
+    path = _account_config_path()
+    if not path.is_file():
+        return {"default": None, "accounts": {}}
+
+    config = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict) or "default" not in config or not isinstance(config.get("accounts"), dict):
+        raise ValueError(f"Invalid account configuration in {path}")
+    default = config.get("default")
+    if default is not None and not isinstance(default, str):
+        raise ValueError(f"Invalid default account in {path}")
+    for name, profile in config["accounts"].items():
+        if not isinstance(name, str) or not name or not isinstance(profile, dict):
+            raise ValueError(f"Invalid account entry in {path}")
+        tokens = profile.get("tokens", {})
+        if not isinstance(tokens, dict) or any(
+            not isinstance(country, str) or not country or not isinstance(token_file, str) or not token_file
+            for country, token_file in tokens.items()
+        ):
+            raise ValueError(f"Invalid token paths for account {name!r} in {path}")
+    if default is not None and default not in config["accounts"]:
+        raise ValueError(f"Default account {default!r} is not registered in {path}")
+    return config
+
+
+def _save_accounts(config):
+    path = _account_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as account_stream:
+        json.dump(config, account_stream, ensure_ascii=False, indent=2)
+        account_stream.write("\n")
+    path.chmod(0o600)
+
+
+def _account_name(args, prompt=False):
+    config = _load_accounts()
+    name = args.get("account")
+    if name is None and prompt:
+        name = input("Account name: ")
+    if name is None:
+        name = config["default"]
+        if name is None:
+            if len(config["accounts"]) == 1:
+                name = next(iter(config["accounts"]))
+            elif len(config["accounts"]) > 1:
+                raise ValueError("Choose an account with --account or set a default with 'account set-default'")
+            else:
+                name = "default"
+
+    name = name.strip()
+    if not name:
+        raise ValueError("Account name must not be empty")
+    if not prompt and args.get("command") != "auth" and name != "default" and name not in config["accounts"]:
+        raise ValueError(f"Account {name!r} is not registered; authenticate it first")
+    return name
+
+
+def _account_token_file(args, country, account_name):
+    if args.get("token_file") is not None:
+        return args["token_file"].expanduser()
+
+    config = _load_accounts()
+    profile = config["accounts"].get(account_name, {})
+    configured_path = profile.get("tokens", {}).get(country.upper())
+    if configured_path:
+        return Path(configured_path).expanduser()
+    if account_name == "default":
+        return _country_token_file({}, country)
+
+    account_id = hashlib.sha256(account_name.encode("utf-8")).hexdigest()
+    return TOKEN_DIRECTORY / "accounts" / account_id / _country_token_file({}, country).name
+
+
+def _save_account_refresh_token(api, args, account_name=None):
+    account_name = account_name or args.get("account") or _account_name(args)
+    if not api.credential_token:
+        return
+    token_file = _account_token_file(args, api.country, account_name)
+    _save_refresh_token(api, token_file)
+
+    config = _load_accounts()
+    profile = config["accounts"].setdefault(account_name, {"tokens": {}})
+    profile.setdefault("tokens", {})[api.country.upper()] = str(token_file.resolve())
+    if (
+        config["default"] is None
+        and account_name != "default"
+        and not args.get("make_default")
+        and _has_legacy_default_token()
+    ):
+        config["accounts"].setdefault("default", {"tokens": {}})
+        config["default"] = "default"
+    elif config["default"] is None or args.get("make_default"):
+        config["default"] = account_name
+    _save_accounts(config)
+
+
 def _stored_refresh_token(args, country=None):
-    token_file = _country_token_file(args, country or args.get("country") or "")
+    account_name = _account_name(args)
+    token_file = _account_token_file(args, country or args.get("country") or "", account_name)
     if args["command"] != "auth" and token_file.is_file():
         return token_file.read_text(encoding="utf-8").strip()
     return ""
@@ -153,6 +282,10 @@ def _save_refresh_token(api, token_file):
 
 def lidl_plus_login(args):
     """Return an authenticated client."""
+    account_name = _account_name(args, prompt=args.get("command") == "auth")
+    args["account"] = account_name
+    if args.get("command") != "auth":
+        print(f"Using account: {account_name}")
     language = args.get("language") or input("Enter your language (de, en, ...): ")
     country = args.get("country") or input("Enter your country (DE, AT, PL, ...): ")
     saved_token = _stored_refresh_token(args, country)
@@ -165,9 +298,7 @@ def lidl_plus_login(args):
 
     prompt = "Enter your Lidl Plus email: " if login_method == "e" else "Enter your Lidl Plus phone number: "
     username = args.get("user") or input(prompt)
-    password = args.get("password") or _get_password(
-        "Enter your Lidl Plus password: "
-    )
+    password = args.get("password") or _get_password("Enter your Lidl Plus password: ")
     api = LidlPlusApi(language, country)
     verification_prompt = f"Enter the verification code you received via {args['2fa']}: "
     api.login(
@@ -184,12 +315,38 @@ def lidl_plus_login(args):
 
 def authenticate(args):
     """Authenticate and save the country-specific token."""
+    args["account"] = _account_name(args, prompt=True)
     api = lidl_plus_login(args)
-    _save_refresh_token(api, _country_token_file(args, api.country))
+    _save_account_refresh_token(api, args)
     if args["show_refresh_token"]:
         print(api.credential_token)
     else:
-        print("Authentication successful. Token saved.")
+        print(f"Authentication successful for account {args['account']!r}. Token saved.")
+
+
+def manage_accounts(args):
+    """List saved accounts or set the default account."""
+    config = _load_accounts()
+    if args["account_command"] == "list":
+        names = set(config["accounts"])
+        if config["default"] is not None:
+            names.add(config["default"])
+        if not names:
+            names.add("default")
+        for name in sorted(names):
+            marker = (
+                " (default)" if name == config["default"] or (config["default"] is None and name == "default") else ""
+            )
+            print(f"{name}{marker}")
+        return
+
+    name = args["name"]
+    if name != "default" and name not in config["accounts"]:
+        raise ValueError(f"Account {name!r} is not registered; authenticate it first")
+    config["accounts"].setdefault(name, {"tokens": {}})
+    config["default"] = name
+    _save_accounts(config)
+    print(f"Default account set to {name!r}.")
 
 
 def save_tickets(args):
@@ -220,11 +377,7 @@ def save_tickets(args):
             (output_dir / f"{ticket['id']}.html").write_text(receipt_html, encoding="utf-8")
 
     history_path = output_dir / "run-history.json"
-    history = (
-        json.loads(history_path.read_text(encoding="utf-8"))
-        if history_path.exists()
-        else []
-    )
+    history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else []
     history.append(
         {
             "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -238,7 +391,7 @@ def save_tickets(args):
         encoding="utf-8",
     )
 
-    _save_refresh_token(api, _country_token_file(args, api.country))
+    _save_account_refresh_token(api, args)
     print(f"Saved {len(fetched_ids)} receipt(s) to {output_dir}")
 
 
@@ -264,7 +417,7 @@ def activate_coupons(args):
     coupons = api.coupons()
     if not args["all"]:
         print(json.dumps(coupons, ensure_ascii=False, indent=2))
-        _save_refresh_token(api, _country_token_file(args, api.country))
+        _save_account_refresh_token(api, args)
         return
 
     activated = 0
@@ -275,7 +428,7 @@ def activate_coupons(args):
                 api.activate_coupon(coupon["id"])
                 activated += 1
 
-    _save_refresh_token(api, _country_token_file(args, api.country))
+    _save_account_refresh_token(api, args)
     print(f"Activated {activated} coupon(s)")
 
 
@@ -284,6 +437,8 @@ def main():
     args = get_arguments()
     if args["command"] == "auth":
         authenticate(args)
+    elif args["command"] == "account":
+        manage_accounts(args)
     elif args["command"] == "receipt":
         save_tickets(args)
     elif args["command"] == "coupon":

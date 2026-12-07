@@ -46,9 +46,9 @@ For a development checkout:
 
 ## Authentication
 
-Running `lidl-plus` without arguments opens an interactive command menu. Choose `auth`, `receipt`, or `coupon`, then
-enter any optional arguments for that command (for example, `--all --limit 10` for receipts). Missing login details
-such as language and country are still prompted for when needed.
+Running `lidl-plus` without arguments opens an interactive command menu. Choose `auth`, `account`, `receipt`, or
+`coupon`, then enter any optional arguments for that command (for example, `--all --limit 10` for receipts). Missing
+login details such as language and country are still prompted for when needed.
 
 Lidl authentication uses OAuth 2.0 with PKCE. The command opens a visible browser because Lidl's current login page
 uses browser device checks and reCAPTCHA. Complete any challenge in the opened window. For Poland, the browser first
@@ -59,15 +59,33 @@ of a refresh token.
 lidl-plus --language de --country AT auth
 ```
 
-Refresh tokens are saved with owner-only permissions to:
+When you omit `--account`, authentication prompts for an account name. The first saved account becomes the default;
+later accounts leave the current default unchanged. Use `--default` while authenticating to change it, or manage saved
+profiles without re-authenticating:
+
+```bash
+lidl-plus account list
+lidl-plus account set-default personal
+```
+
+Commands use the saved default automatically and print which account is active. Select a different account for one run
+with `--account`, either before or after the command:
+
+```bash
+lidl-plus --account personal --language de --country AT receipt
+lidl-plus receipt --account household
+```
+
+Each account has a separate country-specific token file with owner-only permissions. Account names and the default
+selection are stored in `~/.config/lidl-plus/accounts.json`. Existing single-account token files continue to work as
+the implicit `default` account:
 
 ```text
 ~/.config/lidl-plus/refresh_token
 ```
 
-Poland's `authToken` is stored separately at `~/.config/lidl-plus/pl_auth_token`, so selecting another country
-continues to use its existing refresh-token flow. The Poland token is valid for about seven months. Use `--token-file`
-to override the country-specific default. To explicitly print the sensitive token, use
+Poland's `authToken` is stored separately from refresh tokens. Use `--token-file` to override the selected account's
+country-specific token path. To explicitly print the sensitive token, use
 `auth --show-refresh-token`; avoid doing so in shells that record command output. `--headless` is available, but Lidl
 may reject headless browser sessions.
 
