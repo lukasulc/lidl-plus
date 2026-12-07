@@ -124,6 +124,63 @@ def test_auth_can_explicitly_request_refresh_token_output(monkeypatch):
     assert cli.get_arguments()["show_refresh_token"] is True
 
 
+def test_login_strategy_can_be_selected_from_cli(monkeypatch):
+    monkeypatch.setattr(cli.sys, "argv", ["lidl-plus", "auth"])
+    assert cli.get_arguments()["login_strategy"] is None
+
+    monkeypatch.setattr(
+        cli.sys,
+        "argv",
+        ["lidl-plus", "--login-strategy", "poland-ecommerce", "auth"],
+    )
+    assert cli.get_arguments()["login_strategy"] == "poland-ecommerce"
+
+    monkeypatch.setattr(
+        cli.sys,
+        "argv",
+        ["lidl-plus", "--login-strategy", "native", "auth"],
+    )
+    assert cli.get_arguments()["login_strategy"] == "native"
+
+
+def test_login_strategy_is_selected_by_country_when_unspecified(monkeypatch):
+    instances = []
+
+    class LoginApi:
+        @classmethod
+        def uses_refresh_token_for(cls, country):
+            return country != "PL"
+
+        def __init__(self, language, country):
+            self.country = country
+            self.login_options = None
+            instances.append(self)
+
+        def login(self, login, password, method, **kwargs):
+            self.login_options = kwargs
+
+    monkeypatch.setattr(cli, "LidlPlusApi", LoginApi)
+    monkeypatch.setattr("builtins.input", lambda prompt: "e")
+    for country, expected_strategy in (("PL", "poland-ecommerce"), ("AT", "native")):
+        cli.lidl_plus_login(
+            {
+                "language": country.lower(),
+                "country": country,
+                "command": "auth",
+                "token_file": None,
+                "user": "user@example.com",
+                "password": "password",
+                "2fa": "phone",
+                "headless": False,
+                "not_accept_legal_terms": False,
+                "login_strategy": None,
+            }
+        )
+
+        api = instances[-1]
+        assert api.login_options["auth_strategy"] == expected_strategy
+
+
 def test_auth_saves_but_does_not_print_refresh_token_by_default(
     monkeypatch, capsys, tmp_path
 ):

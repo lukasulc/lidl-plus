@@ -92,12 +92,34 @@ def _visible_text(browser, selector):
     return messages
 
 
-def _raise_login_error(browser):
+def _raise_login_error(browser, inspect_page=False):
     messages = _visible_text(browser, ".input-error-message")
     if not messages:
         messages = _visible_text(browser, '[role="alert"]')
     if messages:
         raise LoginError(" ".join(dict.fromkeys(messages)))
+    if inspect_page:
+        page_text = " ".join(_visible_text(browser, "body")).casefold()
+        if "access denied" in page_text or "you don't have permission to access" in page_text:
+            raise LoginError("Lidl denied the automated browser request.")
+
+
+def _reject_optional_cookies(browser):
+    reject_buttons = browser.find_elements(By.CSS_SELECTOR, '[data-testid="cookie-banner-reject-btn"]')
+    for button in reject_buttons:
+        if button.is_displayed():
+            button.click()
+            return True
+
+    reject_labels = ("odrzuć", "reject", "decline", "necessary only", "only necessary")
+    for button in browser.find_elements(By.CSS_SELECTOR, "button"):
+        if not button.is_displayed():
+            continue
+        label = " ".join(button.text.split()).casefold()
+        if any(label == reject or label.startswith(f"{reject} ") for reject in reject_labels):
+            button.click()
+            return True
+    return False
 
 
 def _submit_form(element):
@@ -114,12 +136,23 @@ def _fill_password(wait, password):
 
 
 class _BrowserLogin:  # pylint: disable=too-few-public-methods
-    def __init__(self, login_url, credentials, extract_code, options, initial_url=None):
+    def __init__(
+        self,
+        login_url,
+        credentials,
+        extract_code,
+        options,
+        initial_url=None,
+        cookie_name=None,
+        initial_link_selector=None,
+    ):
         self.login_url = login_url
         self.initial_url = initial_url
         self.credentials = credentials
         self.extract_code = extract_code
         self.options = options
+        self.cookie_name = cookie_name
+        self.initial_link_selector = initial_link_selector
         self.browser = None
 
     def _handle_legal_terms(self):
@@ -135,6 +168,9 @@ class _BrowserLogin:  # pylint: disable=too-few-public-methods
             checkboxes[0].click()
         _submit_form(checkboxes[0])
         return True
+
+    def _handle_cookie_consent(self):
+        return _reject_optional_cookies(self.browser)
 
     def _select_verification_method(self):
         test_id = "link-phone-switch-action" if self.options.verify_mode == "phone" else "link-email-switch-action"
@@ -193,12 +229,23 @@ class _BrowserLogin:  # pylint: disable=too-few-public-methods
         _submit_form(verification_inputs[0])
         return True
 
+    def _wait_for_cookie(self, deadline):
+        while time.monotonic() < deadline:
+            for cookie in self.browser.get_cookies():
+                if cookie.get("name") == self.cookie_name and cookie.get("value"):
+                    return cookie["value"]
+            time.sleep(0.25)
+        raise LoginError(f"Lidl did not set the expected {self.cookie_name} cookie after login")
+
     def _wait_for_code(self):
         deadline = time.monotonic() + self.options.timeout
         verification_submitted = False
         method_selected = False
 
         while time.monotonic() < deadline:
+            if self._handle_cookie_consent():
+                time.sleep(0.25)
+                continue
             _raise_login_error(self.browser)
             if self._handle_legal_terms():
                 time.sleep(0.25)
@@ -206,7 +253,7 @@ class _BrowserLogin:  # pylint: disable=too-few-public-methods
             for candidate_url in [self.browser.current_url, *_performance_urls(self.browser)]:
                 code = self.extract_code(candidate_url)
                 if code:
-                    return code
+                    return self._wait_for_cookie(deadline) if self.cookie_name else code
             if not method_selected and self._select_verification_method():
                 method_selected = True
                 time.sleep(0.25)
@@ -223,20 +270,62 @@ class _BrowserLogin:  # pylint: disable=too-few-public-methods
         try:
             if self.initial_url:
                 self.browser.get(self.initial_url)
-            self.browser.get(self.login_url)
+                self._handle_cookie_consent()
+                if self.initial_link_selector:
+                    try:
+                        account_link = WebDriverWait(
+                            self.browser,
+                            min(self.options.timeout, 60),
+                        ).until(
+                            expected_conditions.element_to_be_clickable(
+                                (By.CSS_SELECTOR, self.initial_link_selector)
+                            )
+                        )
+                    except TimeoutException as error:
+                        raise LoginError("Could not find the Lidl account link on the homepage") from error
+                    account_link.click()
+                    self._handle_cookie_consent()
+                self.extract_code(self.browser.current_url)
+            if self.login_url:
+                self.browser.get(self.login_url)
+                self._handle_cookie_consent()
+            self._handle_cookie_consent()
             self._fill_credentials()
             return self._wait_for_code()
         except TimeoutException as error:
-            _raise_login_error(self.browser)
+            _raise_login_error(self.browser, inspect_page=True)
+            if "accounts.lidl.com" in self.browser.current_url:
+                page_text = _visible_text(self.browser, "body")
+                if not page_text:
+                    raise LoginError(
+                        "The Lidl account page is blank in the automated browser; Lidl may be blocking this session."
+                    ) from error
             raise LoginError("The Lidl login page did not reach the expected step") from error
         finally:
-            self.browser.quit()
+            pass
+            # self.browser.quit()
 
 
-def get_authorization_code(login_url, credentials, extract_code, options, initial_url=None):
-    """Complete the current Lidl login flow and return its OAuth code."""
+def get_authorization_code(
+    login_url,
+    credentials,
+    extract_code,
+    options,
+    initial_url=None,
+    cookie_name=None,
+    initial_link_selector=None,
+):
+    """Complete the browser login and return its authorization code or requested cookie value."""
     if credentials.method not in {"e", "p"}:
         raise ValueError('Unknown login method. Use "e" for email or "p" for phone.')
     if options.verify_mode not in {"phone", "email"}:
         raise ValueError('Unknown verification mode. Use "phone" or "email".')
-    return _BrowserLogin(login_url, credentials, extract_code, options, initial_url).run()
+    return _BrowserLogin(
+        login_url,
+        credentials,
+        extract_code,
+        options,
+        initial_url,
+        cookie_name,
+        initial_link_selector,
+    ).run()

@@ -69,6 +69,12 @@ def get_arguments(argv=None):
     parser.add_argument("-u", "--user", help="Lidl Plus login username")
     parser.add_argument("-p", "--password", metavar="XXX", help="Lidl Plus login password")
     parser.add_argument(
+        "--login-strategy",
+        choices=["native", "poland-ecommerce"],
+        default=None,
+        help="choose the native-app or Poland e-commerce login (selected automatically by country)",
+    )
+    parser.add_argument(
         "--2fa",
         choices=["phone", "email"],
         default="phone",
@@ -170,6 +176,9 @@ def lidl_plus_login(args):
     )
     api = LidlPlusApi(language, country)
     verification_prompt = f"Enter the verification code you received via {args['2fa']}: "
+    login_strategy = args.get("login_strategy")
+    if login_strategy is None:
+        login_strategy = "poland-ecommerce" if country.upper() == "PL" else "native"
     api.login(
         username,
         password,
@@ -178,6 +187,7 @@ def lidl_plus_login(args):
         verify_mode=args["2fa"],
         headless=args["headless"],
         accept_legal_terms=not args["not_accept_legal_terms"],
+        auth_strategy=login_strategy,
     )
     return api
 

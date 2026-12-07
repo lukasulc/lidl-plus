@@ -1,7 +1,7 @@
 """Tests for the Lidl Plus API client."""
 
 from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
 import requests
@@ -61,6 +61,79 @@ def test_oauth_url_uses_pkce_and_registration_context():
     assert query["Country"] == ["AT"]
     assert query["language"] == ["de-AT"]
     assert 43 <= len(api._code_verifier) <= 128
+
+
+def test_poland_ecommerce_redirect_params_are_read_from_site_url():
+    api = LidlPlusApi("pl", "PL")
+
+    query = {
+        "country_code": "PL",
+        "response_type": "code",
+        "client_id": "PolandEcommerceClient",
+        "scope": "openid profile Lidl.Authentication offline_access",
+        "state": "oauth-state",
+        "redirect_uri": "https://www.lidl.pl/user-api/signin-oidc",
+        "nonce": "oauth-nonce",
+        "code_challenge": "pkce-challenge",
+        "code_challenge_method": "S256",
+        "step": "login",
+        "language": "pl-PL",
+        "transaction_id": "db4b7eff-4d54-4b75-9a6d-195df8047c80",
+    }
+    return_url = f"/connect/authorize/callback?{urlencode(query)}"
+    url = f"https://accounts.lidl.com/Account/Login?{urlencode({'ReturnUrl': return_url})}#login"
+
+    assert api._extract_authorization_params(url) == query
+    assert api._register_link_for_strategy("poland-ecommerce") is None
+
+
+def test_poland_ecommerce_login_starts_from_homepage_account_link(monkeypatch):
+    api = LidlPlusApi("pl", "PL")
+    browser_call = {}
+
+    def fake_get_authorization_code(
+        login_url,
+        credentials,
+        extract_code,
+        options,
+        initial_url=None,
+        cookie_name=None,
+        initial_link_selector=None,
+    ):
+        browser_call["login_url"] = login_url
+        browser_call["initial_url"] = initial_url
+        browser_call["cookie_name"] = cookie_name
+        browser_call["initial_link_selector"] = initial_link_selector
+        return "cookie-auth-token"
+
+    monkeypatch.setattr(
+        "lidlplus.browser_auth.get_authorization_code", fake_get_authorization_code
+    )
+    monkeypatch.setattr(api, "_authorization_code", lambda code: code)
+
+    result = api.login("user@example.com", "password", auth_strategy="poland-ecommerce")
+
+    assert result == {"authToken": "cookie-auth-token"}
+    assert browser_call["initial_url"] == "https://www.lidl.pl/"
+    assert browser_call["login_url"] is None
+    assert browser_call["cookie_name"] == "authToken"
+    assert browser_call["initial_link_selector"] == 'a[href="/mla/"]'
+    assert api.credential_token == "cookie-auth-token"
+
+
+def test_poland_ecommerce_login_strategy_is_restricted_to_poland():
+    api = LidlPlusApi("en", "GB")
+
+    with pytest.raises(ValueError, match="only available for Poland"):
+        api._register_link_for_strategy("poland-ecommerce")
+
+
+def test_poland_ecommerce_authorization_code_requires_matching_state():
+    callback = "https://www.lidl.pl/user-api/signin-oidc?code=auth-code&state=expected-state"
+
+    assert LidlPlusApi._extract_code_from_url(callback, "expected-state") == "auth-code"
+    with pytest.raises(ValueError, match="invalid OAuth state"):
+        LidlPlusApi._extract_code_from_url(callback, "different-state")
 
 
 @pytest.mark.parametrize(

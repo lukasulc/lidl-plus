@@ -51,13 +51,25 @@ enter any optional arguments for that command (for example, `--all --limit 10` f
 such as language and country are still prompted for when needed.
 
 Lidl authentication uses OAuth 2.0 with PKCE. The command opens a visible browser because Lidl's current login page
-uses browser device checks and reCAPTCHA. Complete any challenge in the opened window. For Poland, the browser first
-opens `https://www.lidl.pl/mla`; the resulting `authToken` is used directly for Poland's web API and is saved instead
-of a refresh token.
+uses browser device checks and reCAPTCHA. Complete any challenge in the opened window. For Poland, the browser
+opens `https://www.lidl.pl/` and clicks `Moje konto`. The resulting `authToken` is used directly for Poland's web
+API and is saved instead of a refresh token.
 
 ```bash
 lidl-plus --language de --country AT auth
 ```
+
+For Poland, the e-commerce OIDC login is selected automatically. Use `--login-strategy native` to select the legacy
+native-app flow:
+
+```bash
+lidl-plus --language pl --country PL auth
+```
+
+The e-commerce strategy uses `PolandEcommerceClient` and the `www.lidl.pl/user-api/signin-oidc` redirect. It
+opens `https://www.lidl.pl/`, clicks the `Moje konto` (`/mla/`) link, and reads OIDC parameters from the resulting
+redirect. When a cookie consent banner appears, the browser rejects optional cookies. After the callback, the
+`authToken` response cookie is saved as the Poland API token. The strategy is only available for Poland.
 
 Refresh tokens are saved with owner-only permissions to:
 

@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import hmac
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,7 @@ class LidlPlusApi:
     # pylint: disable=too-many-instance-attributes
 
     _CLIENT_ID = "LidlPlusNativeClient"
+    _POLAND_ECOMMERCE_CLIENT_ID = "PolandEcommerceClient"
     _AUTH_API = "https://accounts.lidl.com"
     _TICKET_API = "https://tickets.lidlplus.com/api/v2"
     _TICKET_V3_API = "https://tickets.lidlplus.com/api/v3"
@@ -42,7 +44,7 @@ class LidlPlusApi:
             ticket_api="https://www.lidl.pl/mre/api/v1/tickets",
             coupon_list_url="https://www.lidl.pl/prm/api/v1/PL/promotions/",
             coupon_activation_base="https://www.lidl.pl/prm/api/v1/PL/promotions/",
-            login_url="https://www.lidl.pl/mla",
+            login_url="https://www.lidl.pl/mla/",
             token_response_field="authToken",
             uses_refresh_token=False,
         )
@@ -52,6 +54,11 @@ class LidlPlusApi:
     def __init__(self, language, country, refresh_token="", app_version=None, session=None, auth_token=""):
         self._login_url = ""
         self._code_verifier = ""
+        self._authorization_requests = {}
+        self._code_verifiers = {}
+        self._oauth_states = {}
+        self._authorization_params = {}
+        self._auth_strategy = "native"
         self._country = country.upper()
         self._country_config = self._COUNTRY_CONFIGS.get(self._country, _CountryConfig())
         self._refresh_token = refresh_token if self._country_config.uses_refresh_token else ""
@@ -95,12 +102,14 @@ class LidlPlusApi:
         return self.auth_token or self._refresh_token
 
     def _register_oauth_client(self):
-        if self._login_url:
-            return self._login_url
+        if "native" in self._authorization_requests:
+            self._auth_strategy = "native"
+            return self._authorization_requests["native"]
 
         self._code_verifier = secrets.token_urlsafe(64)
         digest = hashlib.sha256(self._code_verifier.encode("ascii")).digest()
         code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+        self._code_verifiers["native"] = self._code_verifier
         params = {
             "client_id": self._CLIENT_ID,
             "response_type": "code",
@@ -110,6 +119,8 @@ class LidlPlusApi:
             "code_challenge_method": "S256",
         }
         self._login_url = f"{self._AUTH_API}/connect/authorize?{urlencode(params)}"
+        self._authorization_requests["native"] = self._login_url
+        self._auth_strategy = "native"
         return self._login_url
 
     def _auth(self, payload):
@@ -145,7 +156,7 @@ class LidlPlusApi:
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": f"{self._APP}://callback",
-            "code_verifier": self._code_verifier,
+            "code_verifier": self._code_verifiers[self._auth_strategy],
         }
         return self._auth(payload)
 
@@ -157,23 +168,51 @@ class LidlPlusApi:
         }
         return f"{self._register_oauth_client()}&{urlencode(params)}"
 
+    def _register_link_for_strategy(self, strategy):
+        if strategy == "native":
+            return self._register_link
+        if strategy == "poland-ecommerce":
+            if self._country != "PL":
+                raise ValueError("The Poland e-commerce login strategy is only available for Poland")
+            self._auth_strategy = strategy
+            self._authorization_params = {}
+            self._oauth_states[strategy] = ""
+            return None
+        raise ValueError(f"Unknown login strategy: {strategy}")
+
     @staticmethod
-    def _extract_code_from_url(candidate_url):
+    def _extract_authorization_params(candidate_url):
+        if not candidate_url:
+            return {}
+        parsed = urlparse(candidate_url)
+        params = {}
+        for return_url in parse_qs(parsed.query).get("ReturnUrl", []):
+            nested_query = parse_qs(urlparse(return_url).query)
+            params.update({key: values[0] for key, values in nested_query.items() if values})
+        return params
+
+    @staticmethod
+    def _extract_code_from_url(candidate_url, expected_state=None):
         if not candidate_url:
             return None
         parsed = urlparse(candidate_url)
         for values in (parse_qs(parsed.query), parse_qs(parsed.fragment)):
             codes = values.get("code")
             if codes and codes[0]:
+                states = values.get("state")
+                if expected_state is not None and (not states or not hmac.compare_digest(states[0], expected_state)):
+                    raise ValueError("The Poland e-commerce login returned an invalid OAuth state")
                 return codes[0]
             for key in ("redirect_uri", "returnUrl", "ReturnUrl"):
                 for nested_url in values.get(key, []):
-                    if nested_code := LidlPlusApi._extract_code_from_url(nested_url):
+                    if nested_code := LidlPlusApi._extract_code_from_url(nested_url, expected_state):
                         return nested_code
         return None
 
     def login(self, login, password, method="e", **kwargs):
         """Authenticate through a real browser and store the resulting tokens."""
+        auth_strategy = kwargs.get("auth_strategy", "native")
+        login_url = self._register_link_for_strategy(auth_strategy)
         try:
             from lidlplus.browser_auth import (  # pylint: disable=import-outside-toplevel
                 BrowserLoginOptions,
@@ -187,10 +226,31 @@ class LidlPlusApi:
                 'Browser authentication requires the optional dependency: pip install "lidl-plus[auth]"'
             ) from error
 
-        code = get_authorization_code(
-            self._register_link,
+        if auth_strategy == "poland-ecommerce":
+
+            def extract_code(candidate_url):
+                params = self._extract_authorization_params(candidate_url)
+                if params.get("client_id") == self._POLAND_ECOMMERCE_CLIENT_ID:
+                    self._authorization_params = params
+                    self._oauth_states[auth_strategy] = params.get("state", "")
+                expected_state = self._oauth_states[auth_strategy]
+                return self._extract_code_from_url(candidate_url, expected_state)
+
+        else:
+            extract_code = self._extract_code_from_url
+
+        initial_url = self._country_config.login_url
+        initial_link_selector = None
+        cookie_name = None
+        if auth_strategy == "poland-ecommerce":
+            initial_url = "https://www.lidl.pl/"
+            initial_link_selector = 'a[href="/mla/"]'
+            cookie_name = "authToken"
+
+        login_result = get_authorization_code(
+            login_url,
             LoginCredentials(login, password, method),
-            self._extract_code_from_url,
+            extract_code,
             BrowserLoginOptions(
                 accept_legal_terms=kwargs.get("accept_legal_terms", True),
                 headless=kwargs.get("headless", False),
@@ -198,9 +258,15 @@ class LidlPlusApi:
                 verify_mode=kwargs.get("verify_mode", "phone"),
                 verify_token_func=kwargs.get("verify_token_func"),
             ),
-            initial_url=self._country_config.login_url,
+            initial_url=initial_url,
+            cookie_name=cookie_name,
+            initial_link_selector=initial_link_selector,
         )
-        return self._authorization_code(code)
+        if auth_strategy == "poland-ecommerce":
+            self._token = login_result
+            self._expires = None
+            return {self._country_config.token_response_field: login_result}
+        return self._authorization_code(login_result)
 
     def _default_headers(self):
         now = datetime.now(timezone.utc)
