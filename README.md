@@ -59,30 +59,56 @@ of a refresh token.
 lidl-plus --language de --country AT auth
 ```
 
-When you omit `--account`, authentication prompts for an account name. The first saved account becomes the default;
-later accounts leave the current default unchanged. Use `--default` while authenticating to change it, or manage saved
-profiles without re-authenticating:
+In an interactive terminal, `auth`, `receipt`, and `coupon` show an account menu. Use the arrow keys or a number to
+choose an account. `guest` is the first option for receipts and coupons; its token is used only for the current run
+and can be pasted or obtained through browser login. The `auth` menu offers `new` and saved account names, but no
+guest or default option. Creating an account in the auth flow asks for its name, then lets you authenticate in the
+browser or paste a token. Choosing an existing account opens a menu to update its name, update its token, delete it
+(with confirmation), or exit. After an update or a cancelled deletion, the account menu is shown again. The current
+default is shown as a `(default)` label next to its account name; it is not a separate account. The first saved account
+becomes the default; later account additions leave the default unchanged unless you select a
+different one with `account set-default`. Existing standalone token files are not automatically loaded as accounts;
+create and authenticate a named account to use its saved token.
+
+Each saved account stores its language and country, which are used when running commands without explicit
+`--language` or `--country` overrides. `lidl-plus account` first asks which account to manage. Choose `new account`
+to create an account by entering its name, language, and country; this does not authenticate or add a token. After
+choosing an account, you can update its name, token, language, country, or default status, or delete it.
+
+Backspace goes back from interactive menus without applying a pending action. The same menus accept `back` when
+entered as numbered text choices.
 
 ```bash
 lidl-plus account list
+lidl-plus account create personal --language de --country AT
 lidl-plus account set-default personal
+lidl-plus account rename personal household
+lidl-plus account set-token household --country AT --token TOKEN
+lidl-plus account set-language household en
+lidl-plus account set-country household PL
+lidl-plus account delete household --yes
 ```
 
-Commands use the saved default automatically and print which account is active. Select a different account for one run
-with `--account`, either before or after the command:
+Tokens supplied as command-line values may be visible in shell history or process listings; prefer the interactive
+paste-token selection when possible.
+
+The `account` command without arguments opens a repeatable menu for listing accounts, changing the default, renaming,
+updating a token, deleting (with confirmation), or exiting. When commands run without an interactive terminal, they
+use the saved default automatically; `--account` selects a different saved account, and `--account guest` selects the
+temporary account. Auth workflows can also be specified with command-line options:
 
 ```bash
 lidl-plus --account personal --language de --country AT receipt
 lidl-plus receipt --account household
+lidl-plus auth --account new --name personal --country AT --language de
+lidl-plus auth --account personal --name household
+lidl-plus auth --account household --delete --yes
 ```
 
-Each account has a separate country-specific token file with owner-only permissions. Account names and the default
-selection are stored in `~/.config/lidl-plus/accounts.json`. Existing single-account token files continue to work as
-the implicit `default` account:
+Token replacement can also be performed with `account set-token NAME --country CC --token TOKEN`.
 
-```text
-~/.config/lidl-plus/refresh_token
-```
+Each account has separate country-specific token files with owner-only permissions. Account names and the default
+selection are stored in `~/.config/lidl-plus/accounts.json`.
 
 Poland's `authToken` is stored separately from refresh tokens. Use `--token-file` to override the selected account's
 country-specific token path. To explicitly print the sensitive token, use
