@@ -253,7 +253,9 @@ def receipt(
     ctx: typer.Context,
     account: Optional[str] = typer.Option(None, "--account", help="use this saved account"),
     token: Optional[str] = typer.Option(None, "--token", help="temporary token for the guest account"),
+    receipt_id: Optional[str] = typer.Option(None, "-i", "--receipt-id", "--id", help="fetch a receipt by ID"),
     all_receipts: bool = typer.Option(False, "-a", "--all", help="fetch all receipts"),
+    replace_existing: bool = typer.Option(False, "-r", "--replace-existing", help="replace existing receipt files"),
     limit: int = typer.Option(1, "-n", "--limit", help="number of recent receipts to fetch"),
     output_dir: Path = typer.Option(Path("out"), "-o", "--output-dir", help="output directory"),
     country: Optional[str] = typer.Option(None, "-c", "--country", help="country code"),
@@ -278,7 +280,14 @@ def receipt(
         "headless": headless,
     }
     args = _merge_common(
-        {"command": "receipt", "all": all_receipts, "limit": limit, "output_dir": output_dir},
+        {
+            "command": "receipt",
+            "receipt_id": receipt_id,
+            "all": all_receipts,
+            "replace_existing": replace_existing,
+            "limit": limit,
+            "output_dir": output_dir,
+        },
         ctx,
         params,
     )

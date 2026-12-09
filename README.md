@@ -151,6 +151,8 @@ Save a specific number or every receipt:
 ```bash
 lidl-plus --language de --country AT receipt --limit 10
 lidl-plus --language de --country AT receipt --all --output-dir receipts
+lidl-plus --language de --country AT receipt --receipt-id RECEIPT_ID
+lidl-plus --language de --country AT receipt --replace-existing
 ```
 
 The command saves each receipt's details as `<receipt-id>.json` and printable HTML as

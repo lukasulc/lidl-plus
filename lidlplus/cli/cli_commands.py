@@ -5,20 +5,24 @@ from datetime import datetime, timezone
 
 
 def save_tickets(args, login, save_refresh_token):
-    """Save recent receipt details to disk."""
+    """Save receipt details to disk."""
     if args["limit"] < 1:
         raise ValueError("--limit must be at least 1")
 
     api = login(args)
-    tickets = api.tickets()
-    selected = tickets if args["all"] else tickets[: args["limit"]]
+    receipt_id = args.get("receipt_id")
+    if receipt_id:
+        selected = [{"id": receipt_id}]
+    else:
+        tickets = api.tickets()
+        selected = tickets if args["all"] else tickets[: args["limit"]]
     output_dir = args["output_dir"]
     output_dir.mkdir(parents=True, exist_ok=True)
 
     fetched_ids = []
     for ticket in selected:
         receipt_path = output_dir / f"{ticket['id']}.json"
-        if receipt_path.is_file():
+        if receipt_path.is_file() and not args.get("replace_existing"):
             continue
 
         detail = api.ticket(ticket["id"])
