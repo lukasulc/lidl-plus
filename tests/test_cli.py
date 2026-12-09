@@ -80,6 +80,13 @@ def test_command_specific_help_arguments_are_parsed_after_command():
     assert args["limit"] == 3
 
 
+@pytest.mark.parametrize("option", ["--receipt-id", "--id"])
+def test_receipt_id_option_is_parsed(option):
+    args = cli.get_arguments(["receipt", option, "receipt-123"])
+
+    assert args["receipt_id"] == "receipt-123"
+
+
 def test_numbered_selection_fallback(monkeypatch, capsys):
     responses = iter(["10"])
     monkeypatch.setattr(cli.sys, "stdin", type("Pipe", (), {"isatty": lambda self: False})())
@@ -1090,3 +1097,41 @@ def test_save_tickets_appends_to_run_history(monkeypatch, tmp_path, isolated_acc
     assert len(history) == 2
     assert history[0] == {"total_receipts": 1}
     assert history[1]["receipt_ids"] == ["receipt"]
+
+
+def test_save_ticket_by_id_skips_receipt_listing(monkeypatch, tmp_path, isolated_account_storage):
+    class ReceiptApi(FakeApi):
+        def __init__(self):
+            self.requested_ticket_ids = []
+
+        def tickets(self):
+            pytest.fail("tickets() should not be called when a receipt ID is provided")
+
+        def ticket(self, ticket_id):
+            self.requested_ticket_ids.append(ticket_id)
+            return {"id": ticket_id, "htmlPrintedReceipt": "<p>selected</p>"}
+
+    api = ReceiptApi()
+    output_dir = tmp_path / "receipts"
+    monkeypatch.setattr(cli, "lidl_plus_login", lambda args: api)
+
+    cli.save_tickets(
+        {
+            "receipt_id": "receipt-123",
+            "limit": 1,
+            "all": False,
+            "output_dir": output_dir,
+            "token_file": tmp_path / "refresh_token",
+            "account": "default",
+        }
+    )
+
+    assert api.requested_ticket_ids == ["receipt-123"]
+    assert json.loads((output_dir / "receipt-123.json").read_text(encoding="utf-8")) == {
+        "id": "receipt-123",
+        "htmlPrintedReceipt": "<p>selected</p>",
+    }
+    assert (output_dir / "receipt-123.html").read_text(encoding="utf-8") == "<p>selected</p>"
+    history = json.loads((output_dir / "run-history.json").read_text(encoding="utf-8"))
+    assert history[0]["receipt_ids"] == ["receipt-123"]
+    assert history[0]["fetched_receipt_ids"] == ["receipt-123"]
