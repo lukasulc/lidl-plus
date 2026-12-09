@@ -835,14 +835,6 @@ def save_tickets(args):
     return run_save_tickets(args, lidl_plus_login, _save_account_refresh_token)
 
 
-def _parse_api_datetime(value):
-    return parse_api_datetime(value)
-
-
-def _available_coupon(coupon, now):
-    return available_coupon(coupon, now)
-
-
 def activate_coupons(args):
     return run_activate_coupons(args, lidl_plus_login, _save_account_refresh_token)
 

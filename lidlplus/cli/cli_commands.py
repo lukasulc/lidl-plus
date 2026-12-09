@@ -20,18 +20,24 @@ def save_tickets(args, login, save_refresh_token):
     output_dir.mkdir(parents=True, exist_ok=True)
 
     fetched_ids = []
-    for ticket in selected:
+    for i, ticket in enumerate(selected):
         receipt_path = output_dir / f"{ticket['id']}.json"
-        if receipt_path.is_file() and not args.get("replace_existing"):
+        existing_detail = json.loads(receipt_path.read_text(encoding="utf-8"))
+        existing_ticket = existing_detail.get("ticket") or {}
+        if receipt_path.is_file() and not args.get("replace_existing") and existing_ticket.get("htmlPrintedReceipt"):
+            print(f"Skipping {ticket['id']} (already exists)")
             continue
 
+        # Print progress every 10 receipts to avoid spamming the console
+        if i % 10 == 0 and i > 0:
+            print(f"Fetching receipt {i + 1}/{len(selected)}: {ticket['id']}")
         detail = api.ticket(ticket["id"])
         fetched_ids.append(ticket["id"])
         receipt_path.write_text(
             json.dumps(detail, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
-        receipt_html = detail.get("htmlPrintedReceipt")
+        receipt_html = detail["ticket"].get("htmlPrintedReceipt")
         if receipt_html:
             (output_dir / f"{ticket['id']}.html").write_text(
                 receipt_html,
@@ -54,7 +60,7 @@ def save_tickets(args, login, save_refresh_token):
     )
 
     save_refresh_token(api, args)
-    print(f"Saved {len(fetched_ids)} receipt(s) to {output_dir}")
+    print(f"Saved {len(fetched_ids)} receipt(s) of {len(selected)} selected to {output_dir}")
 
 
 def parse_api_datetime(value):
