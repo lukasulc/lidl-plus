@@ -2,14 +2,14 @@
 
 import io
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from lidlplus import __main__ as cli
 from lidlplus.cli import cli_prompts
-from lidlplus.__main__ import _available_coupon, _save_refresh_token
+from lidlplus.__main__ import _save_refresh_token
 from lidlplus.cli.cli_accounts import AccountConfig, AccountProfile
 
 
@@ -152,30 +152,6 @@ def test_back_selection_returns_without_applying(monkeypatch, capsys):
 
     assert cli._select_option("Choose:", ["apply", "exit"]) is None
     assert "backspace" in capsys.readouterr().out.lower()
-
-
-def test_available_coupon_handles_zulu_dates():
-    coupon = {
-        "isActivated": False,
-        "validity": {
-            "start": "2026-01-01T00:00:00Z",
-            "end": "2026-12-31T23:59:59Z",
-        },
-    }
-
-    assert _available_coupon(coupon, datetime(2026, 9, 24, tzinfo=timezone.utc))
-
-
-def test_available_coupon_rejects_activated_or_expired():
-    now = datetime(2026, 9, 24, tzinfo=timezone.utc)
-    assert not _available_coupon({"isActivated": True}, now)
-    assert not _available_coupon(
-        {
-            "isActivated": False,
-            "validity": {"end": "2026-01-01T00:00:00+00:00"},
-        },
-        now,
-    )
 
 
 def test_refresh_token_is_saved_with_private_permissions(tmp_path):
@@ -1035,14 +1011,19 @@ def test_save_tickets_writes_individual_json_and_skips_existing_receipts(
         def ticket(self, ticket_id):
             self.requested_ticket_ids.append(ticket_id)
             return {
-                "id": ticket_id,
-                "htmlPrintedReceipt": f"<p>{ticket_id}</p>",
+                "ticket": {
+                    "id": ticket_id,
+                    "htmlPrintedReceipt": f"<p>{ticket_id}</p>",
+                },
             }
 
     api = ReceiptApi()
     output_dir = tmp_path / "receipts"
     output_dir.mkdir()
-    (output_dir / "existing.json").write_text("{}", encoding="utf-8")
+    (output_dir / "existing.json").write_text(
+        '{"ticket": {"htmlPrintedReceipt": "<p>existing</p>"}}',
+        encoding="utf-8",
+    )
     monkeypatch.setattr(cli, "lidl_plus_login", lambda args: api)
 
     cli.save_tickets(
@@ -1056,9 +1037,9 @@ def test_save_tickets_writes_individual_json_and_skips_existing_receipts(
     )
 
     assert api.requested_ticket_ids == ["new"]
-    assert (output_dir / "new.json").read_text(encoding="utf-8") == (
-        '{\n  "id": "new",\n  "htmlPrintedReceipt": "<p>new</p>"\n}'
-    )
+    assert json.loads((output_dir / "new.json").read_text(encoding="utf-8")) == {
+        "ticket": {"id": "new", "htmlPrintedReceipt": "<p>new</p>"}
+    }
     assert (output_dir / "new.html").read_text(encoding="utf-8") == "<p>new</p>"
     history = json.loads((output_dir / "run-history.json").read_text(encoding="utf-8"))
     assert len(history) == 1
@@ -1066,7 +1047,46 @@ def test_save_tickets_writes_individual_json_and_skips_existing_receipts(
     assert history[0]["receipt_ids"] == ["existing", "new"]
     assert history[0]["fetched_receipt_ids"] == ["new"]
     assert datetime.fromisoformat(history[0]["created_at"]).tzinfo is not None
-    assert capsys.readouterr().out == f"Saved 1 receipt(s) to {output_dir}\n"
+    assert capsys.readouterr().out == f"Saved 1 receipt(s) of 2 selected to {output_dir}\n"
+
+
+def test_save_tickets_refetches_existing_receipt_without_html(
+    monkeypatch, tmp_path, isolated_account_storage
+):
+    class ReceiptApi(FakeApi):
+        def __init__(self):
+            self.requested_ticket_ids = []
+
+        def tickets(self):
+            return [{"id": "receipt"}]
+
+        def ticket(self, ticket_id):
+            self.requested_ticket_ids.append(ticket_id)
+            return {"ticket": {"id": ticket_id, "htmlPrintedReceipt": "<p>receipt</p>"}}
+
+    api = ReceiptApi()
+    output_dir = tmp_path / "receipts"
+    output_dir.mkdir()
+    (output_dir / "receipt.json").write_text(
+        '{"ticket": {"id": "receipt", "htmlPrintedReceipt": null}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cli, "lidl_plus_login", lambda args: api)
+
+    cli.save_tickets(
+        {
+            "limit": 1,
+            "all": False,
+            "output_dir": output_dir,
+            "token_file": tmp_path / "refresh_token",
+            "account": "default",
+        }
+    )
+
+    assert api.requested_ticket_ids == ["receipt"]
+    assert json.loads((output_dir / "receipt.json").read_text(encoding="utf-8")) == {
+        "ticket": {"id": "receipt", "htmlPrintedReceipt": "<p>receipt</p>"}
+    }
 
 
 def test_save_tickets_appends_to_run_history(monkeypatch, tmp_path, isolated_account_storage):

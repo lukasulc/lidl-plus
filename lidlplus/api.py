@@ -13,6 +13,54 @@ from lidlplus.exceptions import MissingLogin
 
 
 @dataclass(frozen=True)
+class TicketCoupon:
+    """Coupon displayed on a ticket."""
+
+    title: str
+    description: str
+
+
+@dataclass(frozen=True)
+class TicketOffer:
+    """Offer displayed on a ticket."""
+
+    title: str
+    description: str
+
+
+@dataclass(frozen=True)
+class Ticket:
+    """Receipt details contained in a ticket response."""
+
+    id: str | None
+    date: str
+    codes: list[object]
+    htmlPrintedReceipt: str | None
+    sequenceNumber: int | str | None
+    workstation: int | str | None
+    totalAmount: int | float
+    storeNumber: int | str | None
+    store: dict[str, object] | None
+    isDeleted: bool
+
+
+@dataclass(frozen=True)
+class TicketResponse:
+    """Full response returned by the ticket details endpoint."""
+
+    type: int
+    ticket: Ticket
+    returnTickets: list[Ticket]
+    coupons: list[TicketCoupon]
+    offers: list[TicketOffer]
+    languageCode: str | None
+    logoUrl: str | None
+    showCopy: bool
+    collectingModel: object | None
+    hasInvoice: bool
+
+
+@dataclass(frozen=True)
 class _CountryConfig:
     ticket_api: str | None = None
     coupon_list_url: str | None = None

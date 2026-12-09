@@ -7,6 +7,7 @@ import pytest
 import requests
 
 from lidlplus import LidlPlusApi
+from lidlplus.api import Ticket, TicketCoupon, TicketOffer, TicketResponse
 
 
 class FakeResponse:
@@ -203,3 +204,77 @@ def test_poland_receipt_and_coupon_calls_use_authenticated_web_routes():
         "https://www.lidl.pl/prm/api/v1/PL/promotions/",
     ]
     assert all(call[2]["headers"]["Authorization"] == "Bearer polish-auth-token" for call in session.calls)
+
+
+def test_ticket_response_models_match_polish_receipt_shape():
+    ticket = Ticket(
+        id="240018848320261203217662",
+        date="2026-12-03T21:30:21",
+        codes=[],
+        htmlPrintedReceipt="<html>...</html>",
+        sequenceNumber=None,
+        workstation=None,
+        totalAmount=0,
+        storeNumber=None,
+        store={},
+        isDeleted=False,
+    )
+    response = TicketResponse(
+        type=1,
+        ticket=ticket,
+        returnTickets=[],
+        coupons=[
+            TicketCoupon(title="-15%", description="Jaja z wolnego wybiegu "),
+            TicketCoupon(
+                title="1 + 1 gratis",
+                description="Awokado zielone | sztuka",
+            ),
+        ],
+        offers=[
+            TicketOffer(
+                title="druga tańsza szt.",
+                description="Wszystkie pasty do zębów Aquafresh",
+            ),
+        ],
+        languageCode="pl",
+        logoUrl="images/PL/logo_lidl-PL-new.png",
+        showCopy=True,
+        collectingModel=None,
+        hasInvoice=False,
+    )
+
+    assert response.ticket.id == "240018848320261203217662"
+    assert [coupon.title for coupon in response.coupons] == ["-15%", "1 + 1 gratis"]
+    assert response.offers[0].description == "Wszystkie pasty do zębów Aquafresh"
+
+
+def test_ticket_response_models_allow_unavailable_receipt_fields():
+    response = TicketResponse(
+        type=0,
+        ticket=Ticket(
+            id=None,
+            date="2026-02-17T16:09:09",
+            codes=[],
+            htmlPrintedReceipt=None,
+            sequenceNumber=None,
+            workstation=None,
+            totalAmount=0,
+            storeNumber=None,
+            store=None,
+            isDeleted=False,
+        ),
+        returnTickets=[],
+        coupons=[],
+        offers=[],
+        languageCode=None,
+        logoUrl=None,
+        showCopy=False,
+        collectingModel=None,
+        hasInvoice=False,
+    )
+
+    assert response.ticket.id is None
+    assert response.ticket.htmlPrintedReceipt is None
+    assert response.ticket.store is None
+    assert response.languageCode is None
+    assert response.logoUrl is None
