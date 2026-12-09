@@ -242,7 +242,8 @@ class LidlPlusApi:
         url = self._country_config.ticket_api or f"{self._TICKET_API}/{self._country}/tickets"
         tickets = []
         page_number = 1
-        while True:
+        has_more_pages = True
+        while has_more_pages:
             page = self._request(
                 "GET",
                 url,
@@ -252,8 +253,7 @@ class LidlPlusApi:
                 return page
             page_tickets = page.get("tickets", page.get("items", []))
             tickets.extend(page_tickets)
-            if not page_tickets or len(tickets) >= page.get("totalCount", len(tickets)):
-                break
+            has_more_pages = bool(page_tickets) and len(tickets) < page.get("totalCount", len(tickets))
             page_number += 1
         return tickets
 

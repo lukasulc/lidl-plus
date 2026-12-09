@@ -38,6 +38,7 @@ setup(
     python_requires=">=3.10",
     install_requires=[
         "requests>=2.28.1,<3",
+        "typer>=0.29,<1",
     ],
     extras_require={
         "auth": [
