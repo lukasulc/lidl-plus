@@ -12,15 +12,15 @@ import requests
 
 from lidlplus import LidlPlusApi
 from lidlplus.exceptions import LegalTermsException, LoginError, WebBrowserException
-from lidlplus.cli_accounts import AccountConfig, AccountProfile, AccountStore
-from lidlplus.cli_commands import (
+from lidlplus.cli.cli_accounts import AccountConfig, AccountProfile, AccountStore
+from lidlplus.cli.cli_commands import (
     activate_coupons as run_activate_coupons,
     available_coupon,
     parse_api_datetime,
     save_tickets as run_save_tickets,
 )
-from lidlplus.cli_parser import COMMANDS, get_arguments as parse_arguments
-from lidlplus.cli_prompts import select_option
+from lidlplus.cli.cli_parser import COMMANDS, get_arguments as parse_arguments
+from lidlplus.cli.cli_prompts import select_option
 
 DEFAULT_TOKEN_FILE = Path.home() / ".config" / "lidl-plus" / "refresh_token"
 TOKEN_DIRECTORY = Path.home() / ".config" / "lidl-plus"

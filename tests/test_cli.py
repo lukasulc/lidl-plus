@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 from lidlplus import __main__ as cli
-from lidlplus import cli_prompts
+from lidlplus.cli import cli_prompts
 from lidlplus.__main__ import _available_coupon, _save_refresh_token
-from lidlplus.cli_accounts import AccountConfig, AccountProfile
+from lidlplus.cli.cli_accounts import AccountConfig, AccountProfile
 
 
 @pytest.fixture
