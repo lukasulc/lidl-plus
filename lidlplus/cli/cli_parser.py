@@ -253,7 +253,7 @@ def receipt(
     ctx: typer.Context,
     account: Optional[str] = typer.Option(None, "--account", help="use this saved account"),
     token: Optional[str] = typer.Option(None, "--token", help="temporary token for the guest account"),
-    receipt_id: Optional[str] = typer.Option(None, "-i", "--receipt-id", "--id", help="fetch a receipt by ID"),
+    receipt_id: Optional[list[str]] = typer.Option(None, "-i", "--receipt-id", "--id", help="fetch (many) receipt by ID"),
     all_receipts: bool = typer.Option(False, "-a", "--all", help="fetch all receipts"),
     replace_existing: bool = typer.Option(False, "-r", "--replace-existing", help="replace existing receipt files"),
     limit: int = typer.Option(1, "-n", "--limit", help="number of recent receipts to fetch"),

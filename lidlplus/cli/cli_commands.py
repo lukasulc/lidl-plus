@@ -12,7 +12,7 @@ def save_tickets(args, login, save_refresh_token):
     api = login(args)
     receipt_id = args.get("receipt_id")
     if receipt_id:
-        selected = [{"id": receipt_id}]
+        selected = [{"id": id} for id in receipt_id]
     else:
         tickets = api.tickets()
         selected = tickets if args["all"] else tickets[: args["limit"]]
